@@ -231,8 +231,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         {
             if (beatmap?.TryResolveAudio(name, out var resource) == true && File.Exists(resource.Path))
             {
-                var audio = await LoadAndCacheAudioAsync(resource.Path, BeatmapCacheIdentifier, format);
-                if (IsUsableNativeAudio(audio)) return audio;
+                var (resolved, audio) = await TryLoadNativeAudioFileAsync(resource.Path, BeatmapCacheIdentifier, format);
+                if (resolved) return audio;
             }
         }
 
@@ -240,8 +240,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         {
             if (skin?.TryResolveAudio(name, out var resource) == true && File.Exists(resource.Path))
             {
-                var audio = await LoadAndCacheAudioAsync(resource.Path, UserCacheIdentifier, format);
-                if (IsUsableNativeAudio(audio)) return audio;
+                var (resolved, audio) = await TryLoadNativeAudioFileAsync(resource.Path, UserCacheIdentifier, format);
+                if (resolved) return audio;
             }
 
             // Virtual skin keys are not directories. Only safe names reach local file lookup.
@@ -252,23 +252,69 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             {
                 var path = Path.Combine(skinFolder, filename);
                 if (!File.Exists(path)) continue;
-                var audio = await LoadAndCacheAudioAsync(path, UserCacheIdentifier, format);
-                if (IsUsableNativeAudio(audio)) return audio;
+                var (resolved, audio) = await TryLoadNativeAudioFileAsync(path, UserCacheIdentifier, format);
+                if (resolved) return audio;
             }
         }
 
+        var lazerSkinFolder = skinFolder.StartsWith("{lazer-", StringComparison.OrdinalIgnoreCase)
+            ? skinFolder
+            : "{lazer-classic}";
         foreach (var name in names)
         {
-            var audio = await ResolveAndLoadSkinAudioAsync(name, skinFolder, UserCacheIdentifier, format,
-                createEmptyWhenMissing: false, builtinsOnly: true);
-            if (IsUsableNativeAudio(audio)) return audio;
+            if (_skinResources.TryGetLazerResource(lazerSkinFolder, name, out var lazerBytes))
+            {
+                using var stream = new MemoryStream(lazerBytes);
+                var (resolved, audio) = await TryLoadNativeAudioAsync(
+                    $"lazer://{lazerSkinFolder}/{name}", stream, UserCacheIdentifier, format);
+                if (resolved) return audio;
+            }
+
+            if (_skinResources.TryGetStableResource(name, out var stableBytes))
+            {
+                using var stream = new MemoryStream(stableBytes);
+                var (resolved, audio) = await TryLoadNativeAudioAsync(
+                    $"internal://{name}", stream, UserCacheIdentifier, format);
+                if (resolved) return audio;
+            }
         }
 
         return null;
     }
 
-    private static bool IsUsableNativeAudio(CachedAudio? audio)
-        => audio is { Length: > 0, IsDisposingOrDisposed: false };
+    private async Task<(bool Resolved, CachedAudio? Audio)> TryLoadNativeAudioFileAsync(
+        string path, string category, WaveFormat format)
+    {
+        await using var stream = File.OpenRead(path);
+        return await TryLoadNativeAudioAsync(path, stream, category, format);
+    }
+
+    private async Task<(bool Resolved, CachedAudio? Audio)> TryLoadNativeAudioAsync(
+        string key, Stream stream, string category, WaveFormat format)
+    {
+        // Empty files are intentional skin mutes. A resolved mute must stop all fallback.
+        if (stream.Length == 0) return (true, null);
+
+        // Do not cache a failed decode as silence: later requests must still try fallback sounds.
+        var result = await _audioCacheManager.TryGetOrCreateAsync(key, stream, format, category);
+        if (result is { Status: CacheGetStatus.Hit, CachedAudio.Length: 0 })
+        {
+            // Timeline precaching can leave an empty placeholder after a decode failure.
+            // Resolve the source under a separate alias; decoded PCM remains shared by content.
+            stream.Position = 0;
+            result = await _audioCacheManager.TryGetOrCreateAsync($"native://{key}", stream, format, category);
+        }
+
+        if (result.Status == CacheGetStatus.Failed)
+        {
+            _logger.LogWarning("Failed to decode native sample: {Key}", key);
+            return (false, null);
+        }
+
+        return result.CachedAudio is { IsDisposingOrDisposed: false } audio
+            ? (true, audio.Length > 0 ? audio : null)
+            : (false, null);
+    }
 
     public bool TryGetAudioByNode(PlaybackEvent node, [NotNullWhen(true)] out CachedAudio? cachedAudio)
     {
@@ -552,31 +598,27 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         string skinFolder,
         string category,
         WaveFormat waveFormat,
-        bool createEmptyWhenMissing,
-        bool builtinsOnly = false)
+        bool createEmptyWhenMissing)
     {
-        if (!builtinsOnly)
+        var filename = _osuAudioFileCache.GetFileUntilFind(skinFolder, filenameKey, out var resourceOwner);
+        if (resourceOwner == ResourceOwner.Beatmap) // Here means file exists in skin folder
         {
-            var filename = _osuAudioFileCache.GetFileUntilFind(skinFolder, filenameKey, out var resourceOwner);
-            if (resourceOwner == ResourceOwner.Beatmap) // Here means file exists in skin folder
-            {
-                var path = Path.Combine(skinFolder, filename);
-                return await LoadAndCacheAudioAsync(path, category, waveFormat);
-            }
+            var path = Path.Combine(skinFolder, filename);
+            return await LoadAndCacheAudioAsync(path, category, waveFormat);
+        }
 
-            if (skinFolder == "{internal}")
-            {
-                var dynamicKey = $"internal://dynamic/{filenameKey}";
-                return _audioCacheManager.CreateDynamic(dynamicKey, waveFormat);
-            }
+        if (skinFolder == "{internal}")
+        {
+            var dynamicKey = $"internal://dynamic/{filenameKey}";
+            return _audioCacheManager.CreateDynamic(dynamicKey, waveFormat);
+        }
 
-            // Lazer user skins: resolve via the skin's resource catalog (file-to-path mappings
-            // received from the lazer IPC). The skinFolder is a virtual key, not a real directory.
-            if (_skinResources.TryGetSkinCatalog(skinFolder, out var skinCatalog) &&
-                skinCatalog.TryResolveAudio(filenameKey, out var skinResource))
-            {
-                return await LoadAndCacheAudioAsync(skinResource.Path, category, waveFormat);
-            }
+        // Lazer user skins: resolve via the skin's resource catalog (file-to-path mappings
+        // received from the lazer IPC). The skinFolder is a virtual key, not a real directory.
+        if (_skinResources.TryGetSkinCatalog(skinFolder, out var skinCatalog) &&
+            skinCatalog.TryResolveAudio(filenameKey, out var skinResource))
+        {
+            return await LoadAndCacheAudioAsync(skinResource.Path, category, waveFormat);
         }
 
         // Lazer built-in skins: use per-skin extracted resources with classic → triangles fallback.

@@ -240,6 +240,22 @@ public sealed class NativeSamplePlaybackServiceTests
         Assert.Equal(expectedSamples, fixture.PlayedSamples.Count);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MutedSkinWhistlesDoNotReachTheMixerWhenMapHitsoundsAreDisabled(bool zeroByteFile)
+    {
+        using var fixture = new PlaybackFixture();
+        fixture.MuteSkinWhistle(zeroByteFile);
+        fixture.Settings.Sync.Filters.DisableBeatmapHitsounds = true;
+
+        fixture.Publish("Gameplay/normal-hitwhistle");
+        fixture.PublishMarker();
+        await fixture.WaitForMarkerAsync();
+
+        Assert.Empty(fixture.PlayedSamples);
+    }
+
     private sealed class ManualClock : TimeProvider
     {
         private long _timestamp;
@@ -266,6 +282,7 @@ public sealed class NativeSamplePlaybackServiceTests
         public SyncSessionContext Context { get; }
         public GameplayAudioService Audio { get; }
         public Mock<IBeatmapResourceCatalog> Catalog { get; private set; } = new();
+        private Mock<ISkinResourceProvider> SkinResources { get; } = new();
         public BeatmapResource Sample { get; }
         public ConcurrentQueue<float> PlayedSamples { get; } = new();
 
@@ -300,7 +317,7 @@ public sealed class NativeSamplePlaybackServiceTests
             Audio = new GameplayAudioService(NullLogger<GameplayAudioService>.Instance, Context, Settings,
                 engine.Object, _cache,
                 Mock.Of<IPlaybackRuntimeState>(s => s.SelectedSkinFolder == _folder.FullName),
-                Mock.Of<ISkinResourceProvider>());
+                SkinResources.Object);
             ConfigureCatalog();
             Audio.SetContext(_folder.FullName, null, Catalog.Object);
             _native = new NativeSamplePlaybackService(_bridge, Context, Audio,
@@ -317,6 +334,15 @@ public sealed class NativeSamplePlaybackServiceTests
         }
 
         public void RefreshAudioContext() => Audio.SetContext(_folder.FullName, null, Catalog.Object);
+
+        public void MuteSkinWhistle(bool zeroByteFile)
+        {
+            File.WriteAllBytes(Path.Combine(_folder.FullName, "normal-hitwhistle.wav"),
+                zeroByteFile ? [] : CreatePcmWave(0, empty: true));
+            var builtin = CreatePcmWave(1000);
+            SkinResources.Setup(p => p.TryGetLazerResource(It.IsAny<string>(), "normal-hitwhistle", out builtin))
+                .Returns(true);
+        }
 
         public void DuringLookup(string name, Action callback)
         {
@@ -360,12 +386,12 @@ public sealed class NativeSamplePlaybackServiceTests
             _folder.Delete(recursive: true);
         }
 
-        private static byte[] CreatePcmWave(short value)
+        private static byte[] CreatePcmWave(short value, bool empty = false)
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
             writer.Write("RIFF"u8);
-            writer.Write(40);
+            writer.Write(empty ? 36 : 40);
             writer.Write("WAVE"u8);
             writer.Write("fmt "u8);
             writer.Write(16);
@@ -376,9 +402,12 @@ public sealed class NativeSamplePlaybackServiceTests
             writer.Write((short)4);
             writer.Write((short)16);
             writer.Write("data"u8);
-            writer.Write(4);
-            writer.Write(value);
-            writer.Write(value);
+            writer.Write(empty ? 0 : 4);
+            if (!empty)
+            {
+                writer.Write(value);
+                writer.Write(value);
+            }
             return stream.ToArray();
         }
     }

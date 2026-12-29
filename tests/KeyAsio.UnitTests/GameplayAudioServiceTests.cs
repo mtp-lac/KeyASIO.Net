@@ -115,6 +115,208 @@ public sealed class GameplayAudioServiceTests : IDisposable
         cache.ClearAll();
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task DisablingMapHitsoundsPreservesTheSkinsSilentWhistle(
+        bool useCatalog, bool zeroByteFile, bool useLazerBuiltin)
+    {
+        var resources = new TestSkinResourceProvider();
+        var skinFolder = CreateWhistleSkin(resources, useCatalog,
+            zeroByteFile ? [] : CreatePcmWave(silent: true));
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazerBuiltin);
+        var customPath = Path.Combine(_temporaryFolder, "custom.wav");
+        await File.WriteAllBytesAsync(customPath, CreatePcmWave(), TestContext.Current.CancellationToken);
+        var settings = new AppSettings();
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, skinFolder, resources, cache);
+        service.SetContext(_temporaryFolder, null,
+            BeatmapResourceCatalog.FromMappings([new BeatmapResource("custom.wav", customPath)]));
+        var sample = new LazerSampleDescriptor
+        {
+            LookupNames = ["custom.wav", "Gameplay/normal-hitwhistle"],
+            Volume = 100, IsHitsound = true, UseBeatmapSamples = true
+        };
+        Assert.NotNull(await service.ResolveNativeSampleAsync(sample));
+        Assert.True(cache.TryGet(customPath, out _));
+
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+
+        Assert.Null(await service.ResolveNativeSampleAsync(sample));
+        Assert.Null(await service.ResolveNativeSampleAsync(sample));
+        Assert.Equal(0, resources.WhistleLookupCount);
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DisabledMapHitsoundsStillPlayAnAudibleSkinWhistle(bool useCatalog, bool useLazerBuiltin)
+    {
+        var resources = new TestSkinResourceProvider();
+        var skinFolder = CreateWhistleSkin(resources, useCatalog, CreatePcmWave());
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazerBuiltin);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, skinFolder, resources, cache);
+
+        var audio = await service.ResolveNativeSampleAsync(CreateWhistleDescriptor());
+
+        Assert.NotNull(audio);
+        Assert.True(audio.Length > 0);
+        Assert.Equal(0, resources.LazerLookupCount);
+        Assert.Equal(0, resources.StableLookupCount);
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MissingOrCorruptSkinWhistlesKeepUsingTheBuiltinAcrossNativeCacheResets(
+        bool useCatalog, bool corruptFile)
+    {
+        var resources = new TestSkinResourceProvider();
+        var skinFolder = CreateWhistleSkin(resources, useCatalog, "not a wave file"u8.ToArray());
+        if (!corruptFile) File.Delete(Path.Combine(_temporaryFolder, "skin", "normal-hitwhistle.wav"));
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazer: true);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, skinFolder, resources, cache);
+        for (var i = 0; i < 2; i++)
+        {
+            service.SetContext(null, null);
+            var audio = await service.ResolveNativeSampleAsync(CreateWhistleDescriptor());
+            Assert.NotNull(audio);
+            Assert.True(audio.Length > 0);
+        }
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEmptyBeatmapWhistleDoesNotFallThroughToAnAudibleSkin(bool zeroByteFile)
+    {
+        var resources = new TestSkinResourceProvider();
+        var skinFolder = CreateWhistleSkin(resources, useCatalog: true, CreatePcmWave());
+        var mapPath = Path.Combine(_temporaryFolder, "normal-hitwhistle.wav");
+        await File.WriteAllBytesAsync(mapPath, zeroByteFile ? [] : CreatePcmWave(silent: true),
+            TestContext.Current.CancellationToken);
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(new AppSettings(), skinFolder, resources, cache);
+        service.SetContext(_temporaryFolder, null,
+            BeatmapResourceCatalog.FromMappings([new BeatmapResource("normal-hitwhistle.wav", mapPath)]));
+
+        Assert.Null(await service.ResolveNativeSampleAsync(CreateWhistleDescriptor()));
+        Assert.False(cache.TryGet(Path.Combine(_temporaryFolder, "skin", "normal-hitwhistle.wav"), out _, "internal"));
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task SilentBuiltinWhistlesStopTheNextLookupAlias(bool useLazer, bool zeroByteResource)
+    {
+        var resources = new TestSkinResourceProvider();
+        resources.SetBuiltinResource("soft-hitwhistle",
+            zeroByteResource ? [] : CreatePcmWave(silent: true), useLazer);
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazer);
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(new AppSettings(), "{lazer-classic}", resources, cache);
+
+        Assert.Null(await service.ResolveNativeSampleAsync(new LazerSampleDescriptor
+        {
+            LookupNames = ["Gameplay/soft-hitwhistle", "Gameplay/normal-hitwhistle"],
+            Volume = 100, IsHitsound = true, UseBeatmapSamples = true
+        }));
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorruptBuiltinWhistlesKeepUsingTheNextLookupAlias(bool useLazer)
+    {
+        var resources = new TestSkinResourceProvider();
+        resources.SetBuiltinResource("soft-hitwhistle", "not a wave file"u8.ToArray(), useLazer);
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazer);
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(new AppSettings(), "{lazer-classic}", resources, cache);
+        for (var i = 0; i < 2; i++)
+        {
+            service.SetContext(null, null);
+            var audio = await service.ResolveNativeSampleAsync(new LazerSampleDescriptor
+            {
+                LookupNames = ["Gameplay/soft-hitwhistle", "Gameplay/normal-hitwhistle"],
+                Volume = 100, IsHitsound = true, UseBeatmapSamples = true
+            });
+            Assert.NotNull(audio);
+            Assert.True(audio.Length > 0);
+        }
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PrecachedWhistlesDistinguishIntentionalSilenceFromDecodeFailures(bool useCatalog, bool silent)
+    {
+        var resources = new TestSkinResourceProvider();
+        var skinFolder = CreateWhistleSkin(resources, useCatalog,
+            silent ? CreatePcmWave(silent: true) : "not a wave file"u8.ToArray());
+        resources.SetBuiltinResource("normal-hitwhistle", CreatePcmWave(), useLazer: true);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, skinFolder, resources, cache);
+        var node = PlaybackEvent.Create(Guid.NewGuid(), 0, 1, 0, "normal-hitwhistle",
+            ResourceOwner.UserSkin, SampleLayer.Primary);
+        await service.AddHitsoundCacheAsync(node, _temporaryFolder, skinFolder,
+            WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
+        Assert.True(service.TryGetAudioByNode(node, out var cached));
+        Assert.Equal(0, cached.Length);
+        Assert.Equal(0, resources.WhistleLookupCount);
+
+        for (var i = 0; i < 2; i++)
+        {
+            service.SetContext(null, null);
+            var audio = await service.ResolveNativeSampleAsync(CreateWhistleDescriptor());
+            if (silent) Assert.Null(audio);
+            else Assert.True(Assert.IsType<CachedAudio>(audio).Length > 0);
+        }
+        cache.ClearAll();
+    }
+
+    private string CreateWhistleSkin(TestSkinResourceProvider resources, bool useCatalog, byte[] audio)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_temporaryFolder, "skin")).FullName;
+        File.WriteAllBytes(Path.Combine(folder, "normal-hitwhistle.wav"), audio);
+        if (!useCatalog) return folder;
+        resources.SkinCatalog = BeatmapResourceCatalog.FromDirectory(folder);
+        return "{lazer-user:test}";
+    }
+
+    private static LazerSampleDescriptor CreateWhistleDescriptor() => new()
+    {
+        LookupNames = ["normal-hitwhistle"], Volume = 100, IsHitsound = true, UseBeatmapSamples = true
+    };
+
     private static GameplayAudioService CreateNativeService(AppSettings settings, string skinFolder,
         ISkinResourceProvider resources, AudioCacheManager cache)
     {
@@ -284,9 +486,9 @@ public sealed class GameplayAudioServiceTests : IDisposable
         }
     }
 
-    private static byte[] CreatePcmWave(int sampleRate = 44100)
+    private static byte[] CreatePcmWave(int sampleRate = 44100, bool silent = false)
     {
-        byte[] pcmData = [0xE8, 0x03, 0x18, 0xFC];
+        byte[] pcmData = silent ? [] : [0xE8, 0x03, 0x18, 0xFC];
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true))
         {
@@ -325,26 +527,36 @@ public sealed class GameplayAudioServiceTests : IDisposable
     private sealed class TestSkinResourceProvider : ISkinResourceProvider
     {
         private readonly Dictionary<string, byte[]> _stableResources = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, byte[]> _lazerResources = new(StringComparer.OrdinalIgnoreCase);
         private int _stableLookupCount;
+        private int _lazerLookupCount;
+        private int _whistleLookupCount;
 
         public int StableLookupCount => Volatile.Read(ref _stableLookupCount);
+        public int LazerLookupCount => Volatile.Read(ref _lazerLookupCount);
+        public int WhistleLookupCount => Volatile.Read(ref _whistleLookupCount);
+        public IBeatmapResourceCatalog? SkinCatalog { get; set; }
 
         public event Action? ResourcesChanged;
 
         public bool TryGetSkinCatalog(string skinFolder, out IBeatmapResourceCatalog catalog)
         {
-            catalog = null!;
-            return false;
+            catalog = SkinCatalog!;
+            return catalog != null;
         }
 
         public bool TryGetLazerResource(string skinFolder, string key, out byte[] data)
         {
-            data = null!;
-            return false;
+            if (key.EndsWith("hitwhistle", StringComparison.OrdinalIgnoreCase))
+                Interlocked.Increment(ref _whistleLookupCount);
+            Interlocked.Increment(ref _lazerLookupCount);
+            return _lazerResources.TryGetValue(key, out data!);
         }
 
         public bool TryGetStableResource(string key, out byte[] data)
         {
+            if (key.EndsWith("hitwhistle", StringComparison.OrdinalIgnoreCase))
+                Interlocked.Increment(ref _whistleLookupCount);
             var found = _stableResources.TryGetValue(key, out data!);
             Interlocked.Increment(ref _stableLookupCount);
             return found;
@@ -352,7 +564,13 @@ public sealed class GameplayAudioServiceTests : IDisposable
 
         public void SetStableResource(string key, byte[] data)
         {
-            _stableResources[key] = data;
+            SetBuiltinResource(key, data, useLazer: false);
+        }
+
+        public void SetBuiltinResource(string key, byte[] data, bool useLazer)
+        {
+            var resources = useLazer ? _lazerResources : _stableResources;
+            resources[key] = data;
             ResourcesChanged?.Invoke();
         }
     }
