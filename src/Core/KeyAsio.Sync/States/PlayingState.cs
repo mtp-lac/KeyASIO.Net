@@ -29,12 +29,14 @@ public class PlayingState : IGameState
     private readonly IPlaybackRuntimeState _runtimeState;
     private readonly GameplaySessionManager _gameplaySessionManager;
     private readonly GameplayAudioService _gameplayAudioService;
+    private readonly NativeSamplePlaybackService? _nativeSamples;
     private readonly List<PlaybackInfo> _playbackBuffer = new(64);
 
     private int _stationaryTicks;
     private long _lastHitsoundSyncTimestamp;
     private bool? _lastIsReplay;
     private bool _wasAudioPaused;
+    private bool _wasNativeSamples;
 
     public PlayingState(
         ILogger<PlayingState> logger,
@@ -45,7 +47,8 @@ public class PlayingState : IGameState
         IPlaybackRuntimeState runtimeState,
         GameplaySessionManager gameplaySessionManager,
         GameplayAudioService gameplayAudioService,
-        SynchronizedMusicPlayer music)
+        SynchronizedMusicPlayer music,
+        NativeSamplePlaybackService? nativeSamples = null)
     {
         _settings = appSettings.Sync;
         _music = music;
@@ -56,6 +59,7 @@ public class PlayingState : IGameState
         _runtimeState = runtimeState;
         _gameplaySessionManager = gameplaySessionManager;
         _gameplayAudioService = gameplayAudioService;
+        _nativeSamples = nativeSamples;
     }
 
     public async Task EnterAsync(SyncSessionContext ctx, OsuMemoryStatus from)
@@ -80,6 +84,11 @@ public class PlayingState : IGameState
     public void OnTick(SyncSessionContext ctx, int prevMs, int currMs, bool isAudioPaused)
     {
         if (!ctx.IsStarted) return;
+
+        var nativeSamples = _nativeSamples?.IsEnabled == true;
+        if (nativeSamples && !_wasNativeSamples)
+            _sfxPlaybackService.ClearAllLoops(_playbackEngine.EffectMixer);
+        _wasNativeSamples = nativeSamples;
 
         if (_lastIsReplay != ctx.IsReplay)
         {
@@ -210,6 +219,7 @@ public class PlayingState : IGameState
 
     private void PlayAutoPlaybackIfNeeded(SyncSessionContext ctx)
     {
+        if (_nativeSamples?.IsEnabled == true) return;
         if (!_runtimeState.AutoMode &&
             (ctx.PlayMods & Mods.Autoplay) == 0 &&
             (ctx.PlayMods & Mods.Relax) == 0 &&
@@ -235,6 +245,9 @@ public class PlayingState : IGameState
         for (int i = 0; i < count; i++)
         {
             var playbackObject = _playbackBuffer[i];
+            if (_nativeSamples?.IsEnabled == true &&
+                playbackObject.PlaybackEvent is not SampleEvent { Layer: SampleLayer.Sampling })
+                continue;
             if (_gameplaySessionManager.OsuFile?.General?.Mode == GameMode.Mania &&
                 playbackObject.PlaybackEvent is SampleEvent { Layer: SampleLayer.Sampling })
             {

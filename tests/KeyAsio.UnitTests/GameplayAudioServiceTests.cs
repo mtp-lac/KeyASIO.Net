@@ -12,12 +12,49 @@ using KeyAsio.Sync.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NAudio.Wave;
+using OverlayAPI.LazerProtocol;
 
 namespace KeyAsio.UnitTests;
 
 public sealed class GameplayAudioServiceTests : IDisposable
 {
     private readonly string _temporaryFolder = Directory.CreateTempSubdirectory().FullName;
+
+    [Fact]
+    public async Task NativeHitsoundsPlayAtTheEngineMixRate()
+    {
+        const string filename = "hit.wav";
+        await File.WriteAllBytesAsync(Path.Combine(_temporaryFolder, filename), CreatePcmWave(48000),
+            TestContext.Current.CancellationToken);
+        var settings = new AppSettings();
+        var engine = new Mock<IPlaybackEngine>();
+        using var mixer = new QueueMixingSampleProvider(WaveFormat.CreateIeeeFloatWaveFormat(48000, 2));
+        engine.SetupGet(e => e.CurrentDevice).Returns(Mock.Of<IWavePlayer>());
+        engine.SetupGet(e => e.SourceWaveFormat).Returns(new WaveFormat(44100, 2));
+        engine.SetupGet(e => e.EngineWaveFormat).Returns(mixer.WaveFormat);
+        engine.SetupGet(e => e.EffectMixer).Returns(mixer);
+        using var service = new GameplayAudioService(NullLogger<GameplayAudioService>.Instance,
+            new SyncSessionContext(settings) { IsStarted = true }, settings, engine.Object,
+            new AudioCacheManager(NullLogger<AudioCacheManager>.Instance),
+            new TestPlaybackRuntimeState(_temporaryFolder), new TestSkinResourceProvider());
+        service.SetContext(_temporaryFolder, audioFilename: null);
+
+        var audio = await service.ResolveNativeSampleAsync(new LazerSampleDescriptor
+        {
+            LookupNames = [filename],
+            Volume = 100,
+            IsHitsound = true
+        });
+
+        Assert.NotNull(audio);
+        Assert.Equal(mixer.WaveFormat.SampleRate, audio.WaveFormat.SampleRate);
+        var playback = new SfxPlaybackService(NullLogger<SfxPlaybackService>.Instance, engine.Object, settings);
+        playback.PlayEffectsAudio(audio, 1, 0);
+        var samples = new float[4];
+        Assert.Equal(2, mixer.Read(samples));
+        Assert.NotEqual(0f, samples[0]);
+        service.ClearCaches();
+    }
 
     [Theory]
     [InlineData(false)]

@@ -68,6 +68,8 @@ public sealed class LazerIpcGameSyncSource : IGameSyncSource
 
     private void OnChannelConnectionChanged(LazerIpcChannel channel, bool oldValue, bool newValue)
     {
+        if (channel == LazerIpcChannel.Samples) return;
+
         bool availabilityChanged;
         bool isAvailable;
 
@@ -151,17 +153,15 @@ public sealed class LazerIpcGameSyncSource : IGameSyncSource
             ? (OsuMemoryStatus)frame.Status
             : OsuMemoryStatus.Unknown;
 
-        if (beatmapFilesChanged && frame.BeatmapFiles.Length > 0)
+        if (beatmapFilesChanged)
         {
             var resourceCatalog = BeatmapResourceCatalog.FromMappings(
                 frame.BeatmapFiles.Select(file => new BeatmapResource(file.Name, file.Path)),
                 rootPath: null,
                 cacheKey: CreateCatalogCacheKey(frame));
 
-            if (!resourceCatalog.IsEmpty)
-            {
-                _resourceCatalog = resourceCatalog;
-            }
+            // An explicit empty mapping invalidates the old map, unlike an omitted delta field.
+            _resourceCatalog = resourceCatalog.IsEmpty ? null : resourceCatalog;
         }
 
         var hasMappedBeatmap = !string.IsNullOrWhiteSpace(frame.BeatmapFilename) &&
