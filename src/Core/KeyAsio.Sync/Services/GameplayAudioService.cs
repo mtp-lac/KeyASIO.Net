@@ -120,6 +120,15 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         }
     }
 
+    internal (IBeatmapResourceCatalog? Catalog, long Revision) NativeSampleContext
+    {
+        get
+        {
+            lock (_nativeSampleCache)
+                return (_beatmapResourceCatalog, _nativeSampleRevision);
+        }
+    }
+
     public Task<CachedAudio?> ResolveNativeSampleAsync(LazerSampleDescriptor sample)
     {
         ArgumentNullException.ThrowIfNull(sample);

@@ -28,6 +28,8 @@ public class SyncSessionContext
 
     private long _frozenStartTick; // 冻结检测
     private bool _isFrozen;
+    private IBeatmapResourceCatalog? _beatmapResourceCatalog;
+    private long _beatmapResourceCatalogRevision;
     private const int FrozenTimeoutMs = 200; // 冻结超时阈值
 
     public SyncSessionContext(AppSettings appSettings) : this(appSettings, TimeProvider.System) { }
@@ -283,7 +285,18 @@ public class SyncSessionContext
     public SyncStatistics Statistics { get; set; } = SyncStatistics.Empty;
     public SyncHitErrors HitErrors { get; set; } = SyncHitErrors.Empty;
     internal (int Time, int EstimatedOffset) LastStableHit { get; private set; }
-    public IBeatmapResourceCatalog? BeatmapResourceCatalog { get; set; }
+    public IBeatmapResourceCatalog? BeatmapResourceCatalog
+    {
+        get => Volatile.Read(ref _beatmapResourceCatalog);
+        set
+        {
+            if (!ReferenceEquals(Interlocked.Exchange(ref _beatmapResourceCatalog, value), value))
+                Interlocked.Increment(ref _beatmapResourceCatalogRevision);
+        }
+    }
+
+    // A clear followed by restoring the same catalog must still invalidate pending sample loads.
+    internal long BeatmapResourceCatalogRevision => Interlocked.Read(ref _beatmapResourceCatalogRevision);
 
     public OsuMemoryStatus OsuStatus
     {

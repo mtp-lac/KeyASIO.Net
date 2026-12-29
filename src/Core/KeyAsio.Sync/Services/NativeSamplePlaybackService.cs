@@ -1,8 +1,8 @@
-using System.Diagnostics;
 using System.Threading.Channels;
 using KeyAsio.Configuration;
 using KeyAsio.Configuration.Models;
 using KeyAsio.Core.Audio;
+using KeyAsio.Core.OsuAudio.Hitsounds;
 using KeyAsio.Sync.Models;
 using KeyAsio.Sync.Sources;
 using Microsoft.Extensions.Logging;
@@ -19,6 +19,7 @@ public sealed class NativeSamplePlaybackService : IDisposable
     private readonly IPlaybackEngine _engine;
     private readonly AppSettings _settings;
     private readonly ILogger<NativeSamplePlaybackService> _logger;
+    private readonly TimeProvider _clock;
     private readonly Channel<PendingSamples> _queue = Channel.CreateBounded<PendingSamples>(256);
     private readonly CancellationTokenSource _cts = new();
     private readonly object _gate = new();
@@ -33,7 +34,7 @@ public sealed class NativeSamplePlaybackService : IDisposable
 
     public NativeSamplePlaybackService(LazerIpcBridge bridge, SyncSessionContext context,
         GameplayAudioService audio, SfxPlaybackService playback, IPlaybackEngine engine,
-        AppSettings settings, ILogger<NativeSamplePlaybackService> logger)
+        AppSettings settings, ILogger<NativeSamplePlaybackService> logger, TimeProvider? clock = null)
     {
         _bridge = bridge;
         _context = context;
@@ -42,6 +43,7 @@ public sealed class NativeSamplePlaybackService : IDisposable
         _engine = engine;
         _settings = settings;
         _logger = logger;
+        _clock = clock ?? TimeProvider.System;
         _bridge.SamplesReceived += OnSamples;
         _bridge.ChannelConnectionChanged += OnConnectionChanged;
         _worker = Task.Run(ProcessAsync);
@@ -95,7 +97,12 @@ public sealed class NativeSamplePlaybackService : IDisposable
             _beatmap = frame.BeatmapFilename;
 
             if (!frame.Active || frame.Samples.Length == 0 || !CanPlay()) return;
-            if (!_queue.Writer.TryWrite(new PendingSamples(frame, _generation, Stopwatch.GetTimestamp())))
+            var catalogRevision = _context.BeatmapResourceCatalogRevision;
+            var catalog = _context.BeatmapResourceCatalog;
+            var audioContext = _audio.NativeSampleContext;
+            if (catalog == null || !ReferenceEquals(catalog, audioContext.Catalog)) return;
+            if (!_queue.Writer.TryWrite(new PendingSamples(frame, _generation, catalog, catalogRevision,
+                    audioContext.Revision, _clock.GetTimestamp())))
             {
                 // Invalidate queued and in-flight loads; do not play a delayed burst after overflow.
                 _generation++;
@@ -124,12 +131,14 @@ public sealed class NativeSamplePlaybackService : IDisposable
                         {
                             if (!IsCurrent(pending)) break;
                         }
+                        if (ShouldSuppressSample(sample)) continue;
 
                         var audio = await _audio.ResolveNativeSampleAsync(sample);
                         lock (_gate)
                         {
                             if (!IsCurrent(pending)) break;
-                            if (audio != null)
+                            // Settings can change while an uncached sample is loading.
+                            if (audio != null && !ShouldSuppressSample(sample))
                                 _playback.PlayEffectsAudio(audio, sample.Volume / 100f, 0);
                         }
                     }
@@ -146,9 +155,40 @@ public sealed class NativeSamplePlaybackService : IDisposable
     }
 
     private bool IsCurrent(PendingSamples pending)
-        => pending.Generation == _generation && CanPlay() &&
-           Stopwatch.GetElapsedTime(pending.ReceivedAt).TotalMilliseconds < 250 &&
-           Math.Abs(_context.PlayTime - pending.Frame.PlayTime) < 1000;
+    {
+        var audioContext = _audio.NativeSampleContext;
+        return pending.Generation == _generation && CanPlay() &&
+               pending.CatalogRevision == _context.BeatmapResourceCatalogRevision &&
+               ReferenceEquals(pending.Catalog, _context.BeatmapResourceCatalog) &&
+               ReferenceEquals(pending.Catalog, audioContext.Catalog) &&
+               pending.AudioRevision == audioContext.Revision &&
+               _clock.GetElapsedTime(pending.ReceivedAt).TotalMilliseconds < 250 &&
+               Math.Abs(_context.PlayTime - pending.Frame.PlayTime) < 1000;
+    }
+
+    private bool ShouldSuppressSample(LazerSampleDescriptor sample)
+    {
+        if (!_settings.Sync.Filters.DisableSliderTicksAndSlides || !sample.IsHitsound) return false;
+
+        var names = sample.LookupNames;
+        // FileHitSampleInfo can prepend an arbitrary filename to the semantic Gameplay names.
+        var hasGameplayNames = names.Any(name => name.StartsWith("Gameplay/", StringComparison.OrdinalIgnoreCase) ||
+                                                name.StartsWith("Gameplay\\", StringComparison.OrdinalIgnoreCase));
+        foreach (var supplied in names)
+        {
+            var name = supplied.Replace('\\', '/');
+            if (hasGameplayNames && !name.StartsWith("Gameplay/", StringComparison.OrdinalIgnoreCase)) continue;
+            var filename = Path.GetFileNameWithoutExtension(name);
+            var kind = filename.AsSpan(filename.LastIndexOf('-') + 1);
+            while (!kind.IsEmpty && char.IsAsciiDigit(kind[^1])) kind = kind[..^1];
+            if (kind.Equals("slidertick", StringComparison.OrdinalIgnoreCase) ||
+                kind.Equals("sliderslide", StringComparison.OrdinalIgnoreCase) ||
+                kind.Equals("sliderwhistle", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 
     public void Dispose()
     {
@@ -165,5 +205,6 @@ public sealed class NativeSamplePlaybackService : IDisposable
         _cts.Dispose();
     }
 
-    private sealed record PendingSamples(LazerSampleFrame Frame, long Generation, long ReceivedAt);
+    private sealed record PendingSamples(LazerSampleFrame Frame, long Generation,
+        IBeatmapResourceCatalog Catalog, long CatalogRevision, long AudioRevision, long ReceivedAt);
 }

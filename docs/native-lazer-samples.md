@@ -56,6 +56,12 @@ required to select lazer and resolve its beatmap catalog. The sample receiver ha
 a two-second read deadline. Queues are bounded; overflow, inactive sessions,
 beatmap changes, and disconnects invalidate pending loads. Stale requests older
 than 250 ms are dropped rather than replayed as delayed bursts.
+Requests also retain the catalog and audio-cache revisions from receipt. Those
+revisions are checked before resolution and playback, so a replaced or cleared
+catalog, a resolver reload, or a device/skin cache reset drops old queued and
+in-flight requests. The sync and audio resolver catalogs must agree before a new
+request is accepted. An explicit empty IPC file mapping clears the catalog; a
+timing-only delta retains it.
 
 Asset resolution uses the supplied ordered names: mapped beatmap samples when
 allowed, selected skin resources, then built-in fallbacks. Names are validated
@@ -63,6 +69,12 @@ before local path lookup. Missing samples remain silent. `Volume` is applied as
 sample percentage; existing KeyASIO volume overrides still apply. Pan is centered
 because the hook provides no balance. The resolver does not promise exact lazer
 legacy custom-bank filtering or built-in fallback order.
+`DisableSliderTicksAndSlides` suppresses identifiable native `slidertick`,
+`sliderslide`, and `sliderwhistle` hitsound requests, including bank prefixes and
+numeric sample indices. The setting is rechecked after loading. Semantic
+`Gameplay/` names take precedence over an arbitrary custom filename when
+classifying a request; unrelated custom samples and non-hitsound requests remain
+eligible for playback.
 
 ## Known hook limits
 
