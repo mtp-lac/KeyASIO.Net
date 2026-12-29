@@ -3,7 +3,7 @@ using System.Threading.Channels;
 using KeyAsio.Configuration;
 using KeyAsio.Configuration.Models;
 using KeyAsio.Core.Audio;
-using KeyAsio.Plugins.Contracts.Sync;
+using KeyAsio.Sync.Models;
 using KeyAsio.Sync.Sources;
 using Microsoft.Extensions.Logging;
 using OverlayAPI.LazerProtocol;

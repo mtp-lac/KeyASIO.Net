@@ -15,6 +15,36 @@ namespace MemoryReadingTest
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args is ["--verify-stable" or "--record" or "--replay" or "--events" or "--from-osr" or "--help", ..])
+            {
+                try
+                {
+                    switch (args)
+                    {
+                        case ["--verify-stable", var path]: StableContract.Verify(path); break;
+                        case ["--record", var path]:
+                            StableTraceCommands.RecordAsync(path, false).GetAwaiter().GetResult(); break;
+                        case ["--record", var path, "--redact"]:
+                            StableTraceCommands.RecordAsync(path, true).GetAwaiter().GetResult(); break;
+                        case ["--replay", var path]: StableTraceCommands.Replay(path); break;
+                        case ["--events", var path]: StableTraceCommands.Events(path); break;
+                        case ["--events", var path, var map]: StableTraceCommands.Events(path, map); break;
+                        case ["--from-osr", var osr, var osu, var output]: StableOsr.ConvertFile(osr, osu, output); break;
+                        default:
+                            Console.WriteLine("Usage: --verify-stable <osu!.exe> | --record <new.jsonl> [--redact] | " +
+                                              "--replay <trace.jsonl> | --events <trace.jsonl> [map.osu] | --from-osr <replay.osr> <map.osu> <new.jsonl>");
+                            if (args[0] != "--help") Environment.ExitCode = 2;
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    Environment.ExitCode = 1;
+                }
+                return;
+            }
+
             if (args.Contains("--console") || args.Contains("-c"))
             {
                 RunConsoleMode();
@@ -68,6 +98,7 @@ namespace MemoryReadingTest
         public static AppBuilder BuildAvaloniaApp()
             => AppBuilder.Configure<App>()
                 .UsePlatformDetect()
+                .With(new Win32PlatformOptions { UseCompositionSwapChain = true })
                 .WithInterFont()
                 .LogToTrace();
     }

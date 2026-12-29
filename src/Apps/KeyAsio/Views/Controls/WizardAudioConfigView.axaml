@@ -2,20 +2,14 @@
   x:Class="KeyAsio.Views.Controls.WizardAudioConfigView"
   xmlns="https://github.com/avaloniaui"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:audio="using:KeyAsio.Core.Audio"
   xmlns:controls="using:KeyAsio.Views.Controls"
   xmlns:converters="using:KeyAsio.Converters"
-  xmlns:lang="clr-namespace:KeyAsio.Lang"
-  xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+  xmlns:lang="using:KeyAsio.Lang"
+  xmlns:materialIcons="using:Material.Icons.Avalonia"
   xmlns:suki="https://github.com/kikipoulet/SukiUI"
   xmlns:vm="using:KeyAsio.ViewModels"
   x:DataType="vm:WizardAudioConfigViewModel">
-  <UserControl.Styles>
-    <Style Selector="suki|GlassCard.promix-option:disabled">
-      <Setter Property="Opacity" Value="0.55" />
-      <Setter Property="IsInteractive" Value="False" />
-    </Style>
-  </UserControl.Styles>
-
   <Grid>
     <Grid
       VerticalAlignment="Center"
@@ -26,20 +20,18 @@
         Grid.Row="0"
         HorizontalAlignment="Center"
         Classes="h3"
-        Text="音频配置：选择模式" />
+        Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SelectMode_Title}}" />
       <Grid
         Grid.Row="1"
         ColumnDefinitions="*,*"
         ColumnSpacing="20">
-        <Grid Grid.Column="0">
-          <suki:GlassCard
-            Classes="promix-option"
-            Command="{Binding SelectModeCommand}"
-            IsEnabled="{Binding IsProMixAvailable}"
-            IsInteractive="True">
-            <suki:GlassCard.CommandParameter>
-              <vm:WizardMode>Software</vm:WizardMode>
-            </suki:GlassCard.CommandParameter>
+        <Button
+          AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareMode_Desc}}"
+          AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareMode_Title}}"
+          Classes="ChoiceCard"
+          Command="{Binding SelectModeCommand}"
+          CommandParameter="{x:Static vm:WizardMode.Software}">
+          <suki:GlassCard>
             <StackPanel Spacing="15">
               <StackPanel
                 HorizontalAlignment="Center"
@@ -53,64 +45,30 @@
                 <TextBlock
                   FontSize="18"
                   FontWeight="Bold"
-                  Text="ProMix 模式"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareMode_Title}}"
                   TextAlignment="Center"
                   TextWrapping="Wrap" />
               </StackPanel>
 
-              <StackPanel Height="100" Spacing="15">
+              <StackPanel Spacing="15">
                 <TextBlock
-                  IsVisible="{Binding IsProMixAvailable}"
                   Opacity="0.7"
-                  Text="普通耳机/音响用户，一键完成配置。推荐使用。"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareMode_Desc}}"
                   TextAlignment="Center"
                   TextWrapping="Wrap" />
-                <TextBlock
-                  FontWeight="DemiBold"
-                  Foreground="{DynamicResource SukiDangerColor}"
-                  IsVisible="{Binding !IsProMixAvailable}"
-                  Text="未检测到 ProMix 插件，软件混音模式当前不可用。"
-                  TextAlignment="Center"
-                  TextWrapping="Wrap" />
-                <Border
-                  Padding="10,5"
-                  HorizontalAlignment="Center"
-                  Background="{DynamicResource SukiPrimaryColor}"
-                  CornerRadius="5"
-                  IsVisible="{Binding IsProMixAvailable}">
-                  <TextBlock
-                    FontSize="12"
-                    Foreground="White"
-                    Text="含 ProMix 试用" />
-                </Border>
-                <Border
-                  Padding="10,5"
-                  HorizontalAlignment="Center"
-                  Background="{DynamicResource SukiDangerColor}"
-                  CornerRadius="5"
-                  IsVisible="{Binding !IsProMixAvailable}">
-                  <StackPanel Orientation="Horizontal" Spacing="5">
-                    <materialIcons:MaterialIcon
-                      Width="14"
-                      Height="14"
-                      Foreground="White"
-                      Kind="AlertCircle" />
-                    <TextBlock
-                      FontSize="12"
-                      Foreground="White"
-                      Text="插件缺失" />
-                  </StackPanel>
-                </Border>
               </StackPanel>
             </StackPanel>
           </suki:GlassCard>
-        </Grid>
+        </Button>
 
-        <Grid Grid.Column="1">
-          <suki:GlassCard Command="{Binding SelectModeCommand}" IsInteractive="True">
-            <suki:GlassCard.CommandParameter>
-              <vm:WizardMode>Hardware</vm:WizardMode>
-            </suki:GlassCard.CommandParameter>
+        <Button
+          Grid.Column="1"
+          AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Wizard_Audio_HardwareMode_Desc}}"
+          AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Wizard_Audio_HardwareMode_Title}}"
+          Classes="ChoiceCard"
+          Command="{Binding SelectModeCommand}"
+          CommandParameter="{x:Static vm:WizardMode.Hardware}">
+          <suki:GlassCard>
             <StackPanel VerticalAlignment="Center" Spacing="15">
               <StackPanel
                 HorizontalAlignment="Center"
@@ -124,34 +82,33 @@
                 <TextBlock
                   FontSize="18"
                   FontWeight="Bold"
-                  Text="手动模式"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_HardwareMode_Title}}"
                   TextAlignment="Center"
                   TextWrapping="Wrap" />
               </StackPanel>
 
               <TextBlock
-                Height="100"
                 Opacity="0.7"
-                Text="我有独立声卡或调音台，可让 osu! 与 KeyASIO 分别输出。需要少量手动配置。"
+                Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_HardwareMode_Desc}}"
                 TextAlignment="Center"
                 TextWrapping="Wrap" />
             </StackPanel>
           </suki:GlassCard>
-        </Grid>
+        </Button>
       </Grid>
     </Grid>
 
     <!--  Hardware Config  -->
     <Grid IsVisible="{Binding IsHardwareConfig}">
       <StackPanel
-        Width="600"
-        HorizontalAlignment="Center"
+        MaxWidth="600"
+        HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         Spacing="12">
         <TextBlock
           HorizontalAlignment="Center"
           Classes="h3"
-          Text="手动模式：选择设备" />
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_Hardware_SelectDevice_Title}}" />
 
         <Border
           Padding="12"
@@ -168,12 +125,12 @@
               <TextBlock
                 FontWeight="DemiBold"
                 Foreground="White"
-                Text="请先让 osu! 播放音乐" />
+                Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_Hardware_PlayMusicHint_Title}}" />
               <TextBlock
                 FontSize="12"
                 Foreground="White"
                 Opacity="0.85"
-                Text="进入选图页或首页保持音乐播放，然后在下方选择要独占的设备。"
+                Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_Hardware_PlayMusicHint_Desc}}"
                 TextWrapping="Wrap" />
             </StackPanel>
           </Grid>
@@ -203,15 +160,18 @@
                 Grid.Column="1"
                 VerticalAlignment="Center"
                 Spacing="2">
-                <TextBlock FontWeight="DemiBold" Text="输出类型" />
+                <TextBlock FontWeight="DemiBold" Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_OutputType}}" />
                 <TextBlock
                   FontSize="12"
                   Opacity="0.6"
-                  Text="ASIO 或 WASAPI 独占" />
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_OutputType_Desc}}"
+                  TextWrapping="Wrap" />
               </StackPanel>
 
               <ComboBox
                 Grid.Column="2"
+                AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Wizard_Audio_OutputType_Desc}}"
+                AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Wizard_Audio_OutputType}}"
                 ItemsSource="{Binding AvailableDriverTypes}"
                 SelectedItem="{Binding SelectedDriverType}" />
             </Grid>
@@ -243,20 +203,27 @@
                 Grid.Column="1"
                 VerticalAlignment="Center"
                 Spacing="2">
-                <TextBlock FontWeight="DemiBold" Text="KeyASIO 输出设备" />
+                <TextBlock
+                  FontWeight="DemiBold"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_KeyAsioOutputDevice}}"
+                  TextWrapping="Wrap" />
                 <TextBlock
                   FontSize="12"
                   Opacity="0.6"
-                  Text="KeyASIO 将以此设备独占播放" />
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_KeyAsioOutputDevice_Desc}}"
+                  TextWrapping="Wrap" />
               </StackPanel>
 
               <ComboBox
                 Grid.Column="2"
+                AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Wizard_Audio_KeyAsioOutputDevice_Desc}}"
+                AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Wizard_Audio_KeyAsioOutputDevice}}"
                 ItemsSource="{Binding AvailableAudioDevices}"
-                SelectedItem="{Binding SelectedAudioDevice}">
+                SelectedItem="{Binding SelectedAudioDevice}"
+                ToolTip.Tip="{Binding SelectedAudioDevice.FriendlyName}">
                 <ComboBox.ItemTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding FriendlyName}" />
+                  <DataTemplate x:DataType="audio:DeviceDescription">
+                    <TextBlock Text="{Binding FriendlyName}" TextTrimming="CharacterEllipsis" />
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
@@ -282,7 +249,7 @@
           HorizontalAlignment="Center"
           FontSize="12"
           Opacity="0.65"
-          Text="创建后会每秒播放一次测试军鼓，用于验证独占是否生效。"
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_TestSnareNotice}}"
           TextWrapping="Wrap" />
       </StackPanel>
     </Grid>
@@ -290,14 +257,14 @@
     <!--  Hardware concurrency check  -->
     <Grid IsVisible="{Binding IsConcurrencyCheck}">
       <StackPanel
-        Width="600"
-        HorizontalAlignment="Center"
+        MaxWidth="600"
+        HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         Spacing="14">
         <TextBlock
           HorizontalAlignment="Center"
           Classes="h3"
-          Text="手动模式：验证设备" />
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_VerifyDevice_Title}}" />
 
         <suki:GlassCard Padding="18">
           <StackPanel Spacing="14">
@@ -319,17 +286,18 @@
                 Grid.Column="1"
                 VerticalAlignment="Center"
                 Spacing="2">
-                <TextBlock FontWeight="DemiBold" Text="测试军鼓播放中" />
+                <TextBlock FontWeight="DemiBold"
+                           Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_TestSnarePlaying_Title}}" />
                 <TextBlock
                   FontSize="12"
                   Opacity="0.65"
-                  Text="KeyASIO 已独占所选设备" />
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_TestSnarePlaying_Desc}}" />
               </StackPanel>
             </Grid>
 
             <Separator Opacity="0.2" />
 
-            <TextBlock Text="请在 osu! 音频设置中选择同一设备：" TextWrapping="Wrap" />
+            <TextBlock Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SelectSameDevicePrompt}}" TextWrapping="Wrap" />
             <Border
               Padding="10"
               Background="{DynamicResource SukiControlBorderBrush}"
@@ -345,7 +313,7 @@
               HorizontalAlignment="Center"
               FontSize="16"
               FontWeight="DemiBold"
-              Text="osu! 的音乐还能听到吗？" />
+              Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_CanHearOsuMusic}}" />
           </StackPanel>
         </suki:GlassCard>
 
@@ -356,11 +324,11 @@
           <Button
             Classes="Flat"
             Command="{Binding ReportSameDeviceSilentCommand}"
-            Content="听不到音乐" />
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_CannotHearMusic}}" />
           <Button
             Classes="Flat Primary"
             Command="{Binding ConfirmSameDeviceAudioCommand}"
-            Content="听得到音乐" />
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_CanHearMusic}}" />
         </StackPanel>
       </StackPanel>
     </Grid>
@@ -368,24 +336,24 @@
     <!--  Alternate game device check  -->
     <Grid IsVisible="{Binding IsAlternativeDeviceCheck}">
       <StackPanel
-        Width="600"
-        HorizontalAlignment="Center"
+        MaxWidth="600"
+        HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         Spacing="14">
         <TextBlock
           HorizontalAlignment="Center"
           Classes="h3"
-          Text="手动模式：更换 osu! 输出设备" />
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_Title}}" />
 
         <suki:GlassCard Padding="18">
           <StackPanel Spacing="12">
             <TextBlock
               FontWeight="DemiBold"
-              Text="所选设备无法同时承载 osu! 与 KeyASIO，请让 osu! 改用其他设备播放。"
+              Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_Desc}}"
               TextWrapping="Wrap" />
             <TextBlock
               Opacity="0.72"
-              Text="在 osu! 音频设置中逐个尝试其他设备（如显示器、USB 音响等），直到音乐能正常播放。"
+              Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_Hint}}"
               TextWrapping="Wrap" />
             <Border
               Padding="10"
@@ -398,7 +366,7 @@
                   Height="18"
                   Foreground="White"
                   Kind="VolumeHigh" />
-                <TextBlock Foreground="White" Text="测试军鼓持续播放中，可边听边试" />
+                <TextBlock Foreground="White" Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_TestSnareHint}}" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -411,26 +379,24 @@
           <Button
             Classes="Flat Primary"
             Command="{Binding ConfirmAlternativeDeviceAudioCommand}"
-            Content="已找到能播放的设备" />
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_Found}}" />
           <Button
             Classes="Flat"
             Command="{Binding ReportNoAlternativeDeviceCommand}"
-            Content="全部试过都没声音" />
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_AltDevice_NoneWorked}}" />
           <Button
             Classes="Flat"
-            Command="{Binding SwitchToProMixCommand}"
-            Content="改用 ProMix 一键配置"
-            IsEnabled="{Binding IsProMixAvailable}"
-            IsVisible="{Binding IsProMixAvailable}" />
+            Command="{Binding SwitchToSoftwareMixCommand}"
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_UseSoftwareMix}}" />
         </StackPanel>
       </StackPanel>
     </Grid>
 
-    <!--  ProMix required  -->
-    <Grid IsVisible="{Binding IsProMixRequired}">
+    <!--  Software mixing required  -->
+    <Grid IsVisible="{Binding IsSoftwareMixRequired}">
       <StackPanel
-        Width="560"
-        HorizontalAlignment="Center"
+        MaxWidth="560"
+        HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         Spacing="16">
         <materialIcons:MaterialIcon
@@ -442,18 +408,11 @@
         <TextBlock
           HorizontalAlignment="Center"
           Classes="h3"
-          Text="建议改用 ProMix 模式" />
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareMixRequired_Title}}" />
         <TextBlock
           HorizontalAlignment="Center"
           Opacity="0.75"
-          Text="{Binding ProMixRequiredMessage}"
-          TextAlignment="Center"
-          TextWrapping="Wrap" />
-        <TextBlock
-          HorizontalAlignment="Center"
-          Foreground="{DynamicResource SukiDangerColor}"
-          IsVisible="{Binding !IsProMixAvailable}"
-          Text="未加载 ProMix 插件，请安装插件后重新运行向导。"
+          Text="{Binding SoftwareMixRequiredMessage}"
           TextAlignment="Center"
           TextWrapping="Wrap" />
         <StackPanel
@@ -463,12 +422,11 @@
           <Button
             Classes="Flat"
             Command="{Binding RetryHardwareSetupCommand}"
-            Content="重新选择设备" />
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_ReselectDevice}}" />
           <Button
             Classes="Flat Primary"
-            Command="{Binding SwitchToProMixCommand}"
-            Content="切换到 ProMix 模式"
-            IsEnabled="{Binding IsProMixAvailable}" />
+            Command="{Binding SwitchToSoftwareMixCommand}"
+            Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_SwitchToSoftwareMix}}" />
         </StackPanel>
       </StackPanel>
     </Grid>
@@ -476,14 +434,14 @@
     <!--  Software Config  -->
     <Grid IsVisible="{Binding IsSoftwareConfig}">
       <StackPanel
-        Width="550"
-        HorizontalAlignment="Center"
+        MaxWidth="550"
+        HorizontalAlignment="Stretch"
         VerticalAlignment="Center"
         Spacing="20">
         <TextBlock
           HorizontalAlignment="Center"
           Classes="h3"
-          Text="软件 / ProMix 模式配置" />
+          Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_SoftwareConfig_Title}}" />
 
         <suki:GlassCard Padding="0">
           <StackPanel>
@@ -525,11 +483,18 @@
                 Margin="15,0"
                 VerticalAlignment="Center"
                 Spacing="4">
-                <TextBlock FontWeight="DemiBold" Text="虚拟驱动状态" />
+                <TextBlock FontWeight="DemiBold" Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_VirtualDriverStatus}}" />
                 <TextBlock
                   FontSize="13"
+                  IsVisible="{Binding ShowVirtualDriverWarning}"
                   Opacity="0.7"
-                  Text="{Binding VirtualDriverWarning, TargetNullValue={I18N {x:Static lang:SRKeys.Wizard_VirtualDriver_Detected}}}"
+                  Text="{Binding VirtualDriverWarning}"
+                  TextTrimming="CharacterEllipsis" />
+                <TextBlock
+                  FontSize="13"
+                  IsVisible="{Binding !ShowVirtualDriverWarning}"
+                  Opacity="0.7"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_VirtualDriver_Detected}}"
                   TextTrimming="CharacterEllipsis" />
               </StackPanel>
 
@@ -542,13 +507,13 @@
                   VerticalAlignment="Center"
                   Classes="Flat"
                   Command="{Binding DownloadVirtualDriverCommand}"
-                  Content="下载"
-                  ToolTip.Tip="下载 VB-Audio Cable" />
+                  Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_Download}}"
+                  ToolTip.Tip="{I18N {x:Static lang:SRKeys.Wizard_Audio_DownloadVbCable_Tooltip}}" />
                 <Button
                   VerticalAlignment="Center"
                   Classes="Flat"
                   Command="{Binding RetryVirtualDriverCheckCommand}"
-                  Content="刷新" />
+                  Content="{I18N {x:Static lang:SRKeys.Wizard_Audio_Refresh}}" />
               </StackPanel>
             </Grid>
 
@@ -559,7 +524,7 @@
               Opacity="0.2" />
 
             <!--  Device Selection  -->
-            <Grid Margin="20" ColumnDefinitions="Auto,*,Auto">
+            <Grid Margin="20" ColumnDefinitions="Auto,*,220">
               <Panel>
                 <Border
                   Width="48"
@@ -579,21 +544,27 @@
                 Margin="15,0"
                 VerticalAlignment="Center"
                 Spacing="4">
-                <TextBlock FontWeight="DemiBold" Text="物理输出设备" />
+                <TextBlock
+                  FontWeight="DemiBold"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_PhysicalOutputDevice}}"
+                  TextWrapping="Wrap" />
                 <TextBlock
                   FontSize="12"
                   Opacity="0.6"
-                  Text="最终听到声音的耳机或音响" />
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_PhysicalOutputDevice_Desc}}"
+                  TextWrapping="Wrap" />
               </StackPanel>
 
               <ComboBox
                 Grid.Column="2"
-                MinWidth="200"
+                AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Wizard_Audio_PhysicalOutputDevice_Desc}}"
+                AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Wizard_Audio_PhysicalOutputDevice}}"
                 ItemsSource="{Binding AvailableAudioDevices}"
-                SelectedItem="{Binding SelectedAudioDevice}">
+                SelectedItem="{Binding SelectedAudioDevice}"
+                ToolTip.Tip="{Binding SelectedAudioDevice.FriendlyName}">
                 <ComboBox.ItemTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding FriendlyName}" />
+                  <DataTemplate x:DataType="audio:DeviceDescription">
+                    <TextBlock Text="{Binding FriendlyName}" TextTrimming="CharacterEllipsis" />
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
@@ -626,11 +597,12 @@
                 Margin="15,0"
                 VerticalAlignment="Center"
                 Spacing="4">
-                <TextBlock FontWeight="DemiBold" Text="游戏设置指引" />
+                <TextBlock FontWeight="DemiBold"
+                           Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_GameSettingsGuide_Title}}" />
                 <TextBlock
                   FontSize="12"
                   Opacity="0.6"
-                  Text="在 osu! 设置中将输出设备改为 [VB-Audio Cable]"
+                  Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_GameSettingsGuide_Desc}}"
                   TextWrapping="Wrap" />
               </StackPanel>
             </Grid>
@@ -669,7 +641,7 @@
             <TextBlock
               HorizontalAlignment="Center"
               Opacity="0.7"
-              Text="当前设备不受支持，请返回选择其他设备。"
+              Text="{I18N {x:Static lang:SRKeys.Wizard_Audio_DeviceUnsupported}}"
               TextAlignment="Center"
               TextWrapping="Wrap" />
           </StackPanel>

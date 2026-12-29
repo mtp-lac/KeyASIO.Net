@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -8,7 +7,6 @@ using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeyAsio.Lang;
-using KeyAsio.Plugins.Contracts;
 using KeyAsio.Secrets;
 using KeyAsio.Services;
 using KeyAsio.Configuration;
@@ -24,19 +22,27 @@ using SukiUI.Toasts;
 
 namespace KeyAsio.ViewModels;
 
-[ObservableObject]
-public partial class MainWindowViewModel : IDisposable
+public enum AppPage
+{
+    Dashboard,
+    SyncMode,
+    AudioEngine,
+    Settings,
+    About
+}
+
+public partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     public event Action? RequestShowWizard;
 
     private readonly ILogger<MainWindowViewModel> _logger;
     private readonly PresetManager _presetManager;
     private readonly PresetSelectionDialogViewModel _presetSelectionDialog;
+    private readonly ILauncherService _launcherService;
+    private readonly IStorageDialogService _storageDialogService;
     private readonly PropertyChangedEventHandler _languageManagerPropertyChangedHandler;
     private bool _isNavigating;
     private bool _disposed;
-    [ObservableProperty]
-    private Control? _pluginUI;
 
     public MainWindowViewModel()
     {
@@ -45,6 +51,9 @@ public partial class MainWindowViewModel : IDisposable
             throw new NotSupportedException();
         }
 
+        _launcherService = AvaloniaLauncherService.Default;
+        _storageDialogService = AvaloniaStorageDialogService.Default;
+
         DialogManager = new SukiDialogManager();
         MainToastManager = new SukiToastManager();
         AppSettings = new AppSettings();
@@ -52,13 +61,14 @@ public partial class MainWindowViewModel : IDisposable
         Shared = new ApplicationState(AppSettings);
         SyncSession = new SyncSessionContext(AppSettings);
         SyncDisplay = new SyncDisplayViewModel(SyncSession);
+        About = new AboutPageViewModel(_launcherService);
 
-        PluginManager = new PluginManagerViewModel(null!, AppSettings);
         KeyBinding = new KeyBindingViewModel(null!, DialogManager, AppSettings, null!);
 
         LanguageManager = new LanguageManager(null!);
         _presetManager = new PresetManager(AppSettings);
         _presetSelectionDialog = null!;
+        ObsPlugin = new ObsPluginViewModel(new ObsPluginInstaller());
 
         UpdateService = null!;
         _logger = null!;
@@ -83,15 +93,19 @@ public partial class MainWindowViewModel : IDisposable
         AudioSettingsViewModel audioSettingsViewModel,
         ApplicationState sharedViewModel,
         SyncSessionContext syncSession,
-        PluginManagerViewModel pluginManagerViewModel,
         KeyBindingViewModel keyBindingViewModel,
         ISukiDialogManager dialogManager,
         ISukiToastManager toastManager,
         LanguageManager languageManager,
         PresetManager presetManager,
         PresetSelectionDialogViewModel presetSelectionDialog,
-        IPluginManager pluginManager)
+        ILauncherService? launcherService = null,
+        IStorageDialogService? storageDialogService = null,
+        ObsPluginViewModel? obsPluginViewModel = null)
     {
+        _launcherService = launcherService ?? AvaloniaLauncherService.Default;
+        _storageDialogService = storageDialogService ?? AvaloniaStorageDialogService.Default;
+
         AppSettings = appSettings;
         UpdateService = updateService;
         _logger = logger;
@@ -99,17 +113,18 @@ public partial class MainWindowViewModel : IDisposable
         Shared = sharedViewModel;
         SyncSession = syncSession;
         SyncDisplay = new SyncDisplayViewModel(SyncSession);
+        About = new AboutPageViewModel(_launcherService);
 
         DialogManager = dialogManager;
         MainToastManager = toastManager;
         AudioSettings.ToastManager = MainToastManager;
 
-        PluginManager = pluginManagerViewModel;
         KeyBinding = keyBindingViewModel;
 
         LanguageManager = languageManager;
         _presetManager = presetManager;
         _presetSelectionDialog = presetSelectionDialog;
+        ObsPlugin = obsPluginViewModel ?? new ObsPluginViewModel(new ObsPluginInstaller(), toastManager, languageManager);
         IsVerified = VerifyUtils.IsOfficialBuildUnsafe();
 #if DEBUG
         IsDevelopment = true;
@@ -123,33 +138,6 @@ public partial class MainWindowViewModel : IDisposable
             }
         };
         LanguageManager.PropertyChanged += _languageManagerPropertyChangedHandler;
-
-        PluginManager.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(PluginManagerViewModel.ActivePlugin))
-            {
-                UpdateUpdateImplementation();
-            }
-        };
-        UpdateUpdateImplementation();
-
-        var uiPlugin = pluginManager.GetAllPlugins().OfType<IUserInterfacePlugin>().FirstOrDefault();
-        if (uiPlugin?.CreateView() is Control view)
-        {
-            PluginUI = view;
-        }
-    }
-
-    private void UpdateUpdateImplementation()
-    {
-        if (PluginManager.ActivePlugin is IUpdateSupportPlugin updatePlugin)
-        {
-            UpdateService.UpdateImplementation = updatePlugin.UpdateImplementation;
-        }
-        else
-        {
-            UpdateService.UpdateImplementation = new BasicUpdateImplementation();
-        }
     }
 
     public LanguageManager LanguageManager { get; }
@@ -162,8 +150,8 @@ public partial class MainWindowViewModel : IDisposable
     public SyncSessionContext SyncSession { get; }
     public SyncDisplayViewModel SyncDisplay { get; }
     public KeyBindingViewModel KeyBinding { get; }
-    public PluginManagerViewModel PluginManager { get; }
-    public AboutPageViewModel About { get; } = new();
+    public ObsPluginViewModel ObsPlugin { get; }
+    public AboutPageViewModel About { get; }
     public bool IsDevelopment { get; }
 
     public string WindowTitle =>
@@ -176,7 +164,7 @@ public partial class MainWindowViewModel : IDisposable
     public AppTheme[] AvailableThemes { get; } = Enum.GetValues<AppTheme>();
 
     [ObservableProperty]
-    public partial object? SelectedMenuItem { get; set; }
+    public partial AppPage SelectedPage { get; set; } = AppPage.Dashboard;
 
     [ObservableProperty]
     public partial bool IsVerified { get; set; }
@@ -185,9 +173,6 @@ public partial class MainWindowViewModel : IDisposable
     {
         OnPropertyChanged(nameof(WindowTitle));
     }
-
-    public object? SettingsPageItem { get; set; }
-    public object? AudioEnginePageItem { get; set; }
 
     [ObservableProperty]
     public partial bool IsExiting { get; set; }
@@ -228,18 +213,29 @@ public partial class MainWindowViewModel : IDisposable
     [RelayCommand]
     public void NavigateToSettings()
     {
-        if (SettingsPageItem != null)
-        {
-            NavigateTo(SettingsPageItem);
-        }
+        NavigateTo(AppPage.Settings);
     }
 
     [RelayCommand]
     public void NavigateToAudioEngine()
     {
-        if (AudioEnginePageItem != null)
+        NavigateTo(AppPage.AudioEngine);
+    }
+
+    [RelayCommand]
+    private async Task BrowseOsuFolderAsync()
+    {
+        try
         {
-            NavigateTo(AudioEnginePageItem);
+            var path = await _storageDialogService.OpenFolderAsync(SR.Settings_SelectOsuFolder_Title);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                AppSettings.Paths.OsuFolderPath = path;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogError(ex, "Failed to open osu! folder selection dialog.");
         }
     }
 
@@ -249,31 +245,29 @@ public partial class MainWindowViewModel : IDisposable
         if (AudioSettings.DeviceErrorMessage == null) return;
 
         DialogManager.CreateDialog()
-            .WithTitle("Device Fault")
+            .WithTitle(SR.MainWindow_DeviceFault_Title)
             .WithContent(new ScrollViewer
             {
                 Content = new SelectableTextBlock
                 {
                     Text = AudioSettings.DeviceFullErrorMessage ?? AudioSettings.DeviceErrorMessage,
                     TextWrapping = TextWrapping.Wrap,
-                    FontFamily = new FontFamily("Consolas")
+                    FontFamily = new FontFamily("Consolas, Menlo, Monospace")
                 },
                 MaxHeight = 300
             })
-            .WithActionButton("OK", _ => { }, true)
+            .WithActionButton(SR.Common_OK, _ => { }, true)
             .TryShow();
     }
 
     [RelayCommand]
-    public void OpenUrl(string url)
+    public void OpenUrl(string url) => _ = LaunchUrlSafeAsync(url);
+
+    private async Task LaunchUrlSafeAsync(string url)
     {
         try
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            });
+            await _launcherService.LaunchUrlAsync(url);
         }
         catch (Exception ex)
         {
@@ -287,39 +281,47 @@ public partial class MainWindowViewModel : IDisposable
         RequestShowWizard?.Invoke();
     }
 
-    partial void OnSelectedMenuItemChanging(object? oldValue, object? newValue)
+    partial void OnSelectedPageChanged(AppPage oldValue, AppPage newValue)
     {
         if (_isNavigating) return;
 
-        // If we have unsaved changes and we are navigating away (newValue is different)
-        // We assume we are navigating away from AudioEnginePage because that's the only place modifying these settings.
-        if (!AudioSettings.HasUnsavedAudioChanges || newValue == null || oldValue == newValue) return;
+        if (!AudioSettings.HasUnsavedAudioChanges || oldValue != AppPage.AudioEngine || newValue == oldValue) return;
         _isNavigating = true;
-        SelectedMenuItem = oldValue;
+        SelectedPage = oldValue;
         _isNavigating = false;
 
         DialogManager.CreateDialog()
-            .WithTitle("Unsaved Changes")
-            .WithContent("You have unsaved changes in Audio Engine settings.\nDo you want to save them before leaving?")
+            .WithTitle(SR.MainWindow_UnsavedChanges_Title)
+            .WithContent(SR.MainWindow_UnsavedChanges_Content)
             .OfType(NotificationType.Warning)
-            .WithActionButton("Save", async _ =>
+            .WithActionButton(SR.Common_Save, async _ =>
             {
-                await AudioSettings.ApplyAudioSettings();
-                NavigateTo(newValue);
+                try
+                {
+                    await AudioSettings.ApplyAudioSettings();
+                    if (!AudioSettings.HasUnsavedAudioChanges)
+                    {
+                        NavigateTo(newValue);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "Failed to save audio settings before navigation.");
+                }
             }, true, classes: "")
-            .WithActionButton("Don't Save", _ =>
+            .WithActionButton(SR.Common_DontSave, _ =>
             {
                 AudioSettings.DiscardAudioSettings();
                 NavigateTo(newValue);
             }, true, classes: "")
-            .WithActionButton("Cancel", _ => { NavigateTo(oldValue); }, true)
+            .WithActionButton(SR.Common_Cancel, _ => { NavigateTo(oldValue); }, true)
             .TryShow();
     }
 
-    private void NavigateTo(object? page)
+    private void NavigateTo(AppPage page)
     {
         _isNavigating = true;
-        SelectedMenuItem = page;
+        SelectedPage = page;
         _isNavigating = false;
     }
 
@@ -329,8 +331,8 @@ public partial class MainWindowViewModel : IDisposable
         _disposed = true;
 
         LanguageManager.PropertyChanged -= _languageManagerPropertyChangedHandler;
+        ObsPlugin.Dispose();
         SyncDisplay.Dispose();
-        PluginManager.Dispose();
 
         GC.SuppressFinalize(this);
     }

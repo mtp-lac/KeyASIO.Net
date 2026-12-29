@@ -99,6 +99,9 @@ public partial class AppSettingsAudio : INotifyPropertyChanged
 
     [Description("Extend the maximum volume limit to 150%.")]
     public bool EnableExtendedVolume { get; set; }
+
+    [Description("Broadcast mixed and separated audio streams to the OBS Studio plugin via shared memory.")]
+    public bool EnableObsBroadcast { get; set; }
 }
 
 public partial class AppSettingsLogging : INotifyPropertyChanged
@@ -106,7 +109,7 @@ public partial class AppSettingsLogging : INotifyPropertyChanged
     [Description("Enable console window for logs.")]
     public bool EnableDebugConsole { get; set; }
 
-    [Description("Enable error/bug reporting to developer.")]
+    [Description("Send diagnostic logs and error reports to the developer.")]
     public bool? EnableErrorReporting { get; set; }
 
     public string? PlayerBase64 { get; set; }
@@ -124,7 +127,7 @@ public partial class AppSettingsSync : INotifyPropertyChanged
     [Description("Enable memory scanning and correct hitsound playback.")]
     public bool EnableSync { get; set; } = true;
 
-    [Description("[Experimental] Enable music‑related functions.")]
+    [Description("Mix beatmap music and song previews with hitsounds.")]
     public bool EnableMixSync { get; set; }
 
     [Description("Enable RTSS on-screen display monitoring for SyncSessionContext data.")]
@@ -162,7 +165,7 @@ public partial class AppSettingsSyncPlayback : INotifyPropertyChanged
     public LimiterType LimiterType { get; set; } = LimiterType.Peak;
 
     [Description("Stereo balance processing mode.")]
-    public BalanceMode BalanceMode { get; set; } = BalanceMode.ProMixFocus;
+    public BalanceMode BalanceMode { get; set; } = BalanceMode.CenterFocus;
 
     [Description("Balance factor.")]
     public float BalanceFactor { get; set; } = 0.2f;

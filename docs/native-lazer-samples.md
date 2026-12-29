@@ -10,15 +10,17 @@ anti-cheat approval.
 Both local changes are required:
 
 - `D:/Code/OverlayAPI`: the producer, targeting .NET 10 and `ppy.osu.Game 2026.1117.0`.
-- `D:/Code/KeyASIO.Net`: the receiver and direct one-shot playback adapter.
+- `D:/Code/KeyASIO.Net`: the receiver and direct one-shot playback adapter, using
+  the .NET 11 SDK pinned in `global.json`.
 
 KeyASIO pins the published OverlayAPI fork through its submodule. Clone with
 `--recurse-submodules`, or run `git submodule update --init --recursive` after
 checkout. Both applications build against that shared protocol project. The
 existing state protocol remains v4; the samples stream has its own v1 codec.
 
-With a .NET 10 SDK and restored packages, build KeyASIO in Release without a runtime
-identifier (to avoid the optional custom-runtime import):
+With the pinned .NET 11 SDK and restored packages, build KeyASIO in Release without
+a runtime identifier (to avoid the optional custom-runtime import). The producer
+continues to target .NET 10 for the matching lazer version:
 
 ```text
 dotnet build D:/Code/KeyASIO.Net/src/Apps/KeyAsio/KeyAsio.csproj -c Release
@@ -104,7 +106,7 @@ the idle deadline. Run it again with:
 dotnet run --no-restore --project D:/Code/keyasio-bridge-verification/Verification.csproj
 ```
 
-Full Release builds succeeded with system-wide .NET SDK 10.0.404. OverlayAPI
+The original implementation's full Release builds succeeded with .NET SDK 10.0.404. OverlayAPI
 compiled against a pristine source-built `ppy.osu.Game 2026.1117.0` package because
 that exact channel version was unavailable on nuget.org. Its merged assembly
 passed the repository verifier. KeyASIO's direct xUnit runner passed 67 tests,

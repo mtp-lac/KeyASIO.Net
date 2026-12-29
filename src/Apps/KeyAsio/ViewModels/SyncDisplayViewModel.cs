@@ -1,8 +1,8 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using KeyAsio.Plugins.Contracts.Sync;
 using KeyAsio.Sync.Sources;
 using KeyAsio.Sync;
+using KeyAsio.Sync.Models;
 
 namespace KeyAsio.ViewModels;
 
@@ -50,6 +50,22 @@ public partial class SyncDisplayViewModel : ObservableObject, IDisposable
 
         if (Beatmap != _session.Beatmap)
             Beatmap = _session.Beatmap;
+    }
+
+    public void SetPollingActive(bool isActive)
+    {
+        if (isActive)
+        {
+            Tick(this, EventArgs.Empty);
+            if (!_timer.IsEnabled)
+            {
+                _timer.Start();
+            }
+        }
+        else if (_timer.IsEnabled)
+        {
+            _timer.Stop();
+        }
     }
 
     public void Dispose()

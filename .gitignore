@@ -11,6 +11,9 @@
 *.sln.docstates
 *.env
 
+# Local stable diagnostics retain timing and score data.
+*.stable.jsonl
+
 # User-specific files (MonoDevelop/Xamarin Studio)
 *.userprefs
 
@@ -429,3 +432,6 @@ FodyWeavers.xsd
 
 Secrets.Development.cs
 *.key
+
+# Native OBS plugin build output
+plugins/obs-keyasio/build/

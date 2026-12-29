@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Avalonia.Data;
 using Avalonia.Data.Converters;
@@ -21,9 +20,10 @@ public sealed class I18NExtension : MarkupExtension
     [ConstructorArgument("key")]
     public string? Key { get; set; }
 
-    [DynamicDependency(nameof(LocalizationService.Version), typeof(LocalizationService))]
-    [UnconditionalSuppressMessage("Trimming", "IL2026",
-        Justification = "The bound property (LocalizationService.Version) is preserved by [DynamicDependency].")]
+    private static readonly CompiledBindingPath VersionPath =
+        CompiledBinding.Create<LocalizationService, long>(service => service.Version).Path
+        ?? throw new InvalidOperationException("Failed to build LocalizationService.Version binding path.");
+
     public override object ProvideValue(IServiceProvider serviceProvider)
     {
         if (string.IsNullOrWhiteSpace(Key))
@@ -31,7 +31,7 @@ public sealed class I18NExtension : MarkupExtension
             return string.Empty;
         }
 
-        return new Binding(nameof(LocalizationService.Version))
+        return new CompiledBinding(VersionPath)
         {
             Mode = BindingMode.OneWay,
             Source = LocalizationService.Instance,

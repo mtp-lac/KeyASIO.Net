@@ -1,25 +1,38 @@
 ﻿using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls.Primitives;
 
 namespace KeyAsio.Views.Controls;
 
-public class StatBadge : TemplatedControl
+public partial class StatBadge : TemplatedControl
 {
-    public static readonly StyledProperty<string> LabelProperty =
-        AvaloniaProperty.Register<StatBadge, string>(nameof(Label));
+    [GeneratedStyledProperty]
+    public partial string? Label { get; set; }
 
-    public string Label
+    [GeneratedStyledProperty]
+    public partial object? Value { get; set; }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new StatBadgeAutomationPeer(this);
+
+    private sealed class StatBadgeAutomationPeer(StatBadge owner) : ControlAutomationPeer(owner)
     {
-        get => GetValue(LabelProperty);
-        set => SetValue(LabelProperty, value);
-    }
+        protected override string GetNameCore()
+        {
+            var explicitName = AutomationProperties.GetName(owner);
+            if (!string.IsNullOrEmpty(explicitName))
+            {
+                return explicitName;
+            }
 
-    public static readonly StyledProperty<object> ValueProperty =
-        AvaloniaProperty.Register<StatBadge, object>(nameof(Value));
+            var label = owner.Label;
+            var value = owner.Value?.ToString();
+            if (!string.IsNullOrEmpty(label) && !string.IsNullOrEmpty(value))
+            {
+                return $"{label}: {value}";
+            }
 
-    public object Value
-    {
-        get => GetValue(ValueProperty);
-        set => SetValue(ValueProperty, value);
+            return !string.IsNullOrEmpty(label) ? label : value ?? string.Empty;
+        }
     }
 }

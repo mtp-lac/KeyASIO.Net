@@ -4,9 +4,12 @@ using Avalonia.Controls.Notifications;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using KeyAsio.Core.Audio;
+using KeyAsio.Core.Audio.SampleProviders.BalancePans;
+using KeyAsio.Core.Audio.Utils;
 using KeyAsio.Configuration;
 using KeyAsio.Configuration.Models;
 using KeyAsio.Application.Models;
+using KeyAsio.Utils;
 using Microsoft.Extensions.Logging;
 using Milki.Extensions.Configuration;
 using SukiUI.Toasts;
@@ -36,7 +39,30 @@ public class SettingsManager : IDisposable
         _toastManager = toastManager;
 
         ApplyTheme();
+        ApplyAvx512Setting();
+        _playbackEngine.EnableObsBroadcast = _appSettings.Audio.EnableObsBroadcast;
         SubscribeToSettingsChanges();
+    }
+
+    private void ApplyAvx512Setting()
+    {
+        var enabled = _appSettings.Performance.EnableAvx512;
+        SimdAudioConverter.EnableAvx512 = enabled;
+        ProfessionalBalanceProvider.EnableAvx512 = enabled;
+    }
+
+    private void ApplyDebugConsoleSetting()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(5)) return;
+
+        if (_appSettings.Logging.EnableDebugConsole)
+        {
+            ConsoleManager.Show();
+        }
+        else
+        {
+            ConsoleManager.Hide();
+        }
     }
 
     private void ApplyTheme()
@@ -98,6 +124,11 @@ public class SettingsManager : IDisposable
                 _playbackEngine.EffectVolume = _appSettings.Audio.EffectVolume / 100f;
                 DebounceSave();
             }
+            else if (e.PropertyName == nameof(AppSettingsAudio.EnableObsBroadcast))
+            {
+                _playbackEngine.EnableObsBroadcast = _appSettings.Audio.EnableObsBroadcast;
+                SaveSettingsSafe();
+            }
         }
         else if (sender is AppSettingsSyncPlayback)
         {
@@ -112,28 +143,36 @@ public class SettingsManager : IDisposable
                 DebounceSave();
             }
         }
+        else if (sender is AppSettingsLogging && e.PropertyName == nameof(AppSettingsLogging.EnableDebugConsole))
+        {
+            ApplyDebugConsoleSetting();
+            SaveSettingsSafe();
+        }
+        else if (sender is AppSettingsPerformance && e.PropertyName == nameof(AppSettingsPerformance.EnableAvx512))
+        {
+            ApplyAvx512Setting();
+            SaveSettingsSafe();
+        }
         else if (sender is AppSettingsGeneral && e.PropertyName == nameof(AppSettingsGeneral.Theme))
         {
             ApplyTheme();
-            try
-            {
-                _appSettings.Save();
-            }
-            catch (Exception ex)
-            {
-                HandleSaveException(ex);
-            }
+            SaveSettingsSafe();
         }
         else
         {
-            try
-            {
-                _appSettings.Save();
-            }
-            catch (Exception ex)
-            {
-                HandleSaveException(ex);
-            }
+            SaveSettingsSafe();
+        }
+    }
+
+    private void SaveSettingsSafe()
+    {
+        try
+        {
+            _appSettings.Save();
+        }
+        catch (Exception ex)
+        {
+            HandleSaveException(ex);
         }
     }
 

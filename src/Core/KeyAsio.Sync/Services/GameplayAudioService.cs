@@ -23,8 +23,13 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
     private static readonly string[] s_skinAudioFiles = ["combobreak"];
 
     private OsuAudioFileCache _osuAudioFileCache = new();
-    private readonly ConcurrentDictionary<PlaybackEvent, CachedAudio> _playNodeToCachedAudioMapping = new();
-    private readonly ConcurrentDictionary<string, CachedAudio> _filenameToCachedAudioMapping = new();
+    private volatile AudioMappings _mappings = new();
+
+    private sealed class AudioMappings
+    {
+        public readonly ConcurrentDictionary<PlaybackEvent, CachedAudio> ByNode = new();
+        public readonly ConcurrentDictionary<string, CachedAudio> ByFilename = new();
+    }
 
     private readonly ILogger<GameplayAudioService> _logger;
     private readonly SyncSessionContext _syncSessionContext;
@@ -34,7 +39,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
     private readonly IPlaybackRuntimeState _runtimeState;
     private readonly ISkinResourceProvider _skinResources;
     private string? _beatmapFolder;
-    private string? _audioFilename;
+    private string? _musicPath;
+    private int _musicCacheRequested;
     private IBeatmapResourceCatalog? _beatmapResourceCatalog;
     private readonly Dictionary<(long Revision, IBeatmapResourceCatalog? Beatmap, IBeatmapResourceCatalog? Skin,
         string SkinFolder, string Descriptor), Lazy<Task<CachedAudio?>>> _nativeSampleCache = new();
@@ -85,7 +91,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         lock (_nativeSampleCache)
         {
             _beatmapFolder = beatmapFolder;
-            _audioFilename = audioFilename;
+            _musicPath = ResolveMusicPath(beatmapFolder, audioFilename, beatmapResourceCatalog);
+            Volatile.Write(ref _musicCacheRequested, 0);
             _beatmapResourceCatalog = beatmapResourceCatalog;
             ClearNativeSampleCache();
         }
@@ -97,8 +104,9 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         {
             _osuAudioFileCache = new OsuAudioFileCache();
             _audioCacheManager.ClearAll();
-            _playNodeToCachedAudioMapping.Clear();
-            _filenameToCachedAudioMapping.Clear();
+            Volatile.Write(ref _musicCacheRequested, 0);
+            // A worker may still be decoding for the previous device. Its results stay in its own maps.
+            _mappings = new AudioMappings();
             ClearNativeSampleCache();
         }
     }
@@ -127,7 +135,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             var skinFolder = _runtimeState.SelectedSkinFolder;
             _skinResources.TryGetSkinCatalog(skinFolder, out var skin);
             var useBeatmap = sample.UseBeatmapSamples && !_appSettings.Sync.Filters.DisableBeatmapHitsounds;
-            var format = _playbackEngine.SourceWaveFormat;
+            var format = _playbackEngine.EngineWaveFormat;
             var descriptor = $"{sample.Volume}:{sample.IsHitsound}:{useBeatmap}:{format}:" + string.Join('\0', names);
             var key = (_nativeSampleRevision, beatmap, skin, skinFolder, descriptor);
             if (!_nativeSampleCache.TryGetValue(key, out pending!))
@@ -213,13 +221,29 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
 
     public bool TryGetAudioByNode(PlaybackEvent node, [NotNullWhen(true)] out CachedAudio? cachedAudio)
     {
-        if (!_playNodeToCachedAudioMapping.TryGetValue(node, out cachedAudio)) return false;
-        return true;
+        return _mappings.ByNode.TryGetValue(node, out cachedAudio);
     }
 
     public bool TryGetCachedAudio(string filenameWithoutExt, out CachedAudio? cachedAudio)
     {
-        return _filenameToCachedAudioMapping.TryGetValue(filenameWithoutExt, out cachedAudio);
+        return _mappings.ByFilename.TryGetValue(filenameWithoutExt, out cachedAudio);
+    }
+
+    internal static string? ResolveMusicPath(string? folder, string? filename, IBeatmapResourceCatalog? catalog)
+    {
+        if (string.IsNullOrWhiteSpace(filename)) return null;
+        if (catalog?.TryResolveAudio(filename, out var mapped) == true) return mapped.Path;
+        return string.IsNullOrWhiteSpace(folder) ? null : Path.Combine(folder, filename);
+    }
+
+    internal CachedAudio? GetCachedMusic()
+    {
+        if (_musicPath is not { } path) return null;
+        if (_audioCacheManager.TryGet(path, _playbackEngine.EngineWaveFormat, out var cached)) return cached;
+
+        // A device or skin change invalidates cached PCM while the session can still be active.
+        PrecacheMusicInBackground();
+        return null;
     }
 
     public void PrecacheMusicAndSkinInBackground()
@@ -236,34 +260,24 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             return;
         }
 
-        var folder = _beatmapFolder;
-        var waveFormat = _playbackEngine.EngineWaveFormat;
-
         PrecacheSkinInBackground(invalidateExisting: false);
+        if (_appSettings.Sync.EnableMixSync) PrecacheMusicInBackground();
+    }
 
+    private void PrecacheMusicInBackground()
+    {
+        if (_musicPath is not { } musicPath || _playbackEngine.CurrentDevice == null ||
+            Interlocked.Exchange(ref _musicCacheRequested, 1) != 0) return;
+
+        var waveFormat = _playbackEngine.EngineWaveFormat;
         _cachingWorker.Enqueue(async token =>
         {
-            if (folder != null && _audioFilename != null)
-            {
-                var musicPath = ResolveBeatmapFilePath(folder, _audioFilename);
-
-                var (_, status) = await _audioCacheManager.GetOrCreateOrEmptyFromFileAsync(musicPath, waveFormat);
-
-                if (status == CacheGetStatus.Failed)
-                {
-                    _logger.LogWarning("Caching music failed: " +
-                                       (File.Exists(musicPath) ? musicPath : "FileNotFound"));
-                }
-                else if (status == CacheGetStatus.Hit)
-                {
-                    _logger.LogTrace("Got music cache: " + musicPath);
-                }
-                else if (status == CacheGetStatus.Created)
-                {
-                    _logger.LogDebug("Cached music: " + musicPath);
-                }
-            }
-
+            if (token.IsCancellationRequested) return;
+            var (_, status) = await _audioCacheManager.GetOrCreateOrEmptyFromFileAsync(musicPath, waveFormat);
+            if (status == CacheGetStatus.Failed)
+                _logger.LogWarning("Caching music failed for {Path}", musicPath);
+            else
+                _logger.LogDebug("Music cache {Status} for {Path}", status, musicPath);
         });
     }
 
@@ -276,6 +290,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
 
         var folder = _beatmapFolder;
         var skinFolder = _runtimeState.SelectedSkinFolder;
+        var mappings = _mappings;
         var waveFormat = _playbackEngine.EngineWaveFormat;
 
         _skinCachingWorker.Enqueue(async token =>
@@ -284,14 +299,14 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             {
                 foreach (var skinAudioFile in s_skinAudioFiles)
                 {
-                    if (token.IsCancellationRequested) break;
+                    if (token.IsCancellationRequested || mappings != _mappings) break;
 
                     if (invalidateExisting)
                     {
-                        _filenameToCachedAudioMapping.TryRemove(skinAudioFile, out _);
+                        mappings.ByFilename.TryRemove(skinAudioFile, out _);
                     }
 
-                    await AddSkinCacheAsync(skinAudioFile, folder, skinFolder, waveFormat);
+                    await AddSkinCacheAsync(mappings, skinAudioFile, folder, skinFolder, waveFormat);
                 }
             }
             catch (Exception ex)
@@ -327,7 +342,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         }
 
         var folder = _beatmapFolder;
-        var waveFormat = _playbackEngine.SourceWaveFormat;
+        var mappings = _mappings;
+        var waveFormat = _playbackEngine.EngineWaveFormat;
         var skinFolder = _runtimeState.SelectedSkinFolder;
 
         _cachingWorker.Enqueue(async token =>
@@ -339,8 +355,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             {
                 foreach (var node in nodesToCache)
                 {
-                    if (token.IsCancellationRequested) break;
-                    await AddHitsoundCacheAsync(node, folder!, skinFolder, waveFormat);
+                    if (token.IsCancellationRequested || mappings != _mappings) break;
+                    await AddHitsoundCacheAsync(mappings, node, folder, skinFolder, waveFormat);
                 }
             }
             catch (Exception ex)
@@ -350,13 +366,18 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         });
     }
 
-    public async Task<CachedAudio?> AddSkinCacheAsync(
+    public Task<CachedAudio?> AddSkinCacheAsync(string filenameWithoutExt, string beatmapFolder,
+        string skinFolder, WaveFormat waveFormat) =>
+        AddSkinCacheAsync(_mappings, filenameWithoutExt, beatmapFolder, skinFolder, waveFormat);
+
+    private async Task<CachedAudio?> AddSkinCacheAsync(
+        AudioMappings mappings,
         string filenameWithoutExt,
         string beatmapFolder,
         string skinFolder,
         WaveFormat waveFormat)
     {
-        if (_filenameToCachedAudioMapping.TryGetValue(filenameWithoutExt, out var value)) return value;
+        if (mappings.ByFilename.TryGetValue(filenameWithoutExt, out var value)) return value;
 
         string category;
         var filename = _osuAudioFileCache.GetFileUntilFind(beatmapFolder, filenameWithoutExt, out var resourceOwner);
@@ -386,13 +407,18 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
 
         if (result != null)
         {
-            _filenameToCachedAudioMapping.TryAdd(filenameWithoutExt, result);
+            mappings.ByFilename.TryAdd(filenameWithoutExt, result);
         }
 
         return result;
     }
 
-    public async Task AddHitsoundCacheAsync(
+    public Task AddHitsoundCacheAsync(PlaybackEvent playbackEvent, string beatmapFolder, string skinFolder,
+        WaveFormat waveFormat) =>
+        AddHitsoundCacheAsync(_mappings, playbackEvent, beatmapFolder, skinFolder, waveFormat);
+
+    private async Task AddHitsoundCacheAsync(
+        AudioMappings mappings,
         PlaybackEvent playbackEvent,
         string beatmapFolder,
         string skinFolder,
@@ -412,7 +438,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             }
 
             var cacheResult = await _audioCacheManager.GetOrCreateEmptyAsync("null", waveFormat);
-            _playNodeToCachedAudioMapping.TryAdd(playbackEvent, cacheResult.CachedAudio!);
+            mappings.ByNode.TryAdd(playbackEvent, cacheResult.CachedAudio!);
             return;
         }
 
@@ -436,8 +462,8 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             result = await LoadAndCacheAudioAsync(path, category, waveFormat);
         }
 
-        _playNodeToCachedAudioMapping.TryAdd(playbackEvent, result);
-        _filenameToCachedAudioMapping.TryAdd(playbackEvent.Filename, result);
+        mappings.ByNode.TryAdd(playbackEvent, result);
+        mappings.ByFilename.TryAdd(playbackEvent.Filename, result);
     }
 
     private string ResolveBeatmapFilePath(string beatmapFolder, string filename)

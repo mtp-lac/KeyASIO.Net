@@ -1,4 +1,6 @@
 ﻿using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Metadata;
 using Avalonia.Controls.Primitives;
@@ -6,34 +8,16 @@ using Avalonia.Controls.Primitives;
 namespace KeyAsio.Views.Controls;
 
 [PseudoClasses(":active")]
-public class DashboardSphere : TemplatedControl
+public partial class DashboardSphere : TemplatedControl
 {
-    public static readonly StyledProperty<bool> IsActiveProperty =
-        AvaloniaProperty.Register<DashboardSphere, bool>(nameof(IsActive));
+    [GeneratedStyledProperty]
+    public partial bool IsActive { get; set; }
 
-    public bool IsActive
-    {
-        get => GetValue(IsActiveProperty);
-        set => SetValue(IsActiveProperty, value);
-    }
+    [GeneratedStyledProperty]
+    public partial string? StatusText { get; set; }
 
-    public static readonly StyledProperty<string?> StatusTextProperty =
-        AvaloniaProperty.Register<DashboardSphere, string?>(nameof(StatusText));
-
-    public string? StatusText
-    {
-        get => GetValue(StatusTextProperty);
-        set => SetValue(StatusTextProperty, value);
-    }
-
-    public static readonly StyledProperty<int> ProcessIdProperty =
-        AvaloniaProperty.Register<DashboardSphere, int>(nameof(ProcessId));
-
-    public int ProcessId
-    {
-        get => GetValue(ProcessIdProperty);
-        set => SetValue(ProcessIdProperty, value);
-    }
+    [GeneratedStyledProperty]
+    public partial int ProcessId { get; set; }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -42,6 +26,17 @@ public class DashboardSphere : TemplatedControl
         if (change.Property == IsActiveProperty)
         {
             PseudoClasses.Set(":active", change.GetNewValue<bool>());
+        }
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new DashboardSphereAutomationPeer(this);
+
+    private sealed class DashboardSphereAutomationPeer(DashboardSphere owner) : ControlAutomationPeer(owner)
+    {
+        protected override string GetNameCore()
+        {
+            var explicitName = AutomationProperties.GetName(owner);
+            return !string.IsNullOrEmpty(explicitName) ? explicitName : owner.StatusText ?? string.Empty;
         }
     }
 }

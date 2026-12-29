@@ -35,8 +35,8 @@ public class MyYamlConfigurationConverter : YamlConfigurationConverter
             // Migrate renamed and removed balance modes so existing user settings remain valid.
             content = Regex.Replace(
                 content,
-                "(?im)^(\\s*balanceMode\\s*:\\s*)[\"']?MidSide[\"']?(\\s*(?:#.*)?)$",
-                "$1ProMixFocus$2");
+                "(?im)^(\\s*balanceMode\\s*:\\s*)[\"']?(?:MidSide|ProMixFocus)[\"']?(\\s*(?:#.*)?)$",
+                "$1CenterFocus$2");
             content = Regex.Replace(
                 content,
                 "(?im)^(\\s*balanceMode\\s*:\\s*)[\"']?BinauralMix[\"']?(\\s*(?:#.*)?)$",
@@ -98,6 +98,22 @@ public class MyYamlConfigurationConverter : YamlConfigurationConverter
         if (obj is AppSettings yamlModel)
         {
             var builder = new SerializerBuilder()
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.FriendlyName),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.WasapiLatencyMs),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.WasapiRawModeUnavailable),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.WasapiLowLatencyActive),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.WasapiLowLatencyUnavailableReason),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.AsioFramesPerBuffer),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.AsioLatencyMs),
+                    new YamlIgnoreAttribute())
+                .WithAttributeOverride(typeof(DeviceDescription), nameof(DeviceDescription.AsioActualSamples),
+                    new YamlIgnoreAttribute())
                 .WithNamingConvention(CamelCaseNamingConvention.Instance)
                 .WithEmissionPhaseObjectGraphVisitor(args => new DescriptionCommentsObjectGraphVisitor(args.InnerVisitor))
                 .DisableAliases()

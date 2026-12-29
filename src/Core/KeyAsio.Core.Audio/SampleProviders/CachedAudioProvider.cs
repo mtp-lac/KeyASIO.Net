@@ -68,9 +68,9 @@ public sealed class CachedAudioProvider : IRecyclableProvider, IPoolable
         }
     }
 
-    public unsafe int Read(float[] buffer, int offset, int count)
+    public unsafe int Read(Span<float> buffer)
     {
-        if (count == 0) return 0;
+        if (buffer.IsEmpty) return 0;
 
         lock (_sourceSoundLock)
         {
@@ -83,10 +83,9 @@ public sealed class CachedAudioProvider : IRecyclableProvider, IPoolable
 
             try
             {
-                var samplesToCopy = Math.Min(availableSamples, count);
-                fixed (float* pBuffer = buffer)
+                var samplesToCopy = Math.Min(availableSamples, buffer.Length);
+                fixed (float* pTarget = buffer)
                 {
-                    float* pTarget = pBuffer + offset;
                     short* pSourceShorts = (short*)pSrcBase;
 
                     int readOffset = _position;
@@ -139,7 +138,9 @@ public sealed class CachedAudioProvider : IRecyclableProvider, IPoolable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int TimeSpanToSamples(TimeSpan timeSpan) => (int)(timeSpan.TotalSeconds * _sampleRate) * _channels;
+    private int TimeSpanToSamples(TimeSpan timeSpan) =>
+        // Scale ticks before dividing so exact frame boundaries (e.g. 1025 ms at 48 kHz) stay exact.
+        (int)(timeSpan.Ticks * (double)_sampleRate / TimeSpan.TicksPerSecond) * _channels;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private TimeSpan SamplesToTimeSpan(int samples) => TimeSpan.FromSeconds(samples * _inverseSampleRate / _channels);

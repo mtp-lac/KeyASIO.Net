@@ -2,14 +2,14 @@
   x:Class="KeyAsio.Views.Pages.AudioEnginePage"
   xmlns="https://github.com/avaloniaui"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:audio="using:KeyAsio.Core.Audio"
   xmlns:controls="using:KeyAsio.Views.Controls"
   xmlns:converters="using:KeyAsio.Converters"
   xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-  xmlns:lang="clr-namespace:KeyAsio.Lang"
-  xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+  xmlns:lang="using:KeyAsio.Lang"
+  xmlns:materialIcons="using:Material.Icons.Avalonia"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   xmlns:suki="https://github.com/kikipoulet/SukiUI"
-  xmlns:system="clr-namespace:System;assembly=System.Runtime"
   xmlns:vm="using:KeyAsio.ViewModels"
   x:DataType="vm:MainWindowViewModel"
   mc:Ignorable="d">
@@ -18,7 +18,7 @@
     <vm:MainWindowViewModel />
   </Design.DataContext>
 
-  <Grid>
+  <Grid RowDefinitions="*,Auto">
     <ScrollViewer>
       <StackPanel Margin="{StaticResource PagePadding}" Spacing="{StaticResource SpacingLarge}">
         <suki:InfoBar
@@ -26,6 +26,7 @@
           Title="{Binding AudioSettings.InfoBarTitle, Converter={x:Static converters:I18NConverter.Instance}}"
           IsClosable="False"
           Message="{Binding AudioSettings.InfoBarMessage, Converter={x:Static converters:I18NConverter.Instance}}"
+          Severity="{Binding AudioSettings.InfoBarSeverity}"
           TitleOrientation="Vertical" />
         <suki:GlassCard>
           <suki:GroupBox Header="{I18N {x:Static lang:SRKeys.Audio_BackendSelection}}">
@@ -41,23 +42,35 @@
               <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_OutputDevice}}" Icon="Speaker">
                 <ComboBox
                   MinWidth="{StaticResource SettingControlWidthLarge}"
+                  MaxWidth="280"
                   Classes="SettingItem"
                   ItemsSource="{Binding AudioSettings.AvailableAudioDevices}"
-                  SelectedItem="{Binding AudioSettings.SelectedAudioDevice}">
+                  SelectedItem="{Binding AudioSettings.SelectedAudioDevice}"
+                  ToolTip.Tip="{Binding AudioSettings.SelectedAudioDevice.FriendlyName}">
                   <ComboBox.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding FriendlyName}" />
+                    <DataTemplate x:DataType="audio:DeviceDescription">
+                      <TextBlock Text="{Binding FriendlyName}" TextTrimming="CharacterEllipsis" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
               </controls:SettingItem>
 
-              <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_SampleRate}}" Icon="Waveform">
-                <ComboBox
-                  MinWidth="{StaticResource SettingControlWidthSmall}"
-                  Classes="SettingItem"
-                  ItemsSource="{Binding AudioSettings.SupportedSampleRates}"
-                  SelectedItem="{Binding AudioSettings.SelectedSampleRate}" />
+              <controls:SettingItem
+                Header="{I18N {x:Static lang:SRKeys.Audio_SampleRate}}"
+                Description="{Binding AudioSettings.FallbackMixRateDisplay}"
+                Icon="Waveform">
+                <Grid>
+                  <ComboBox
+                    MinWidth="{StaticResource SettingControlWidthSmall}"
+                    Classes="SettingItem"
+                    IsVisible="{Binding !AudioSettings.UsesMixRate}"
+                    ItemsSource="{Binding AudioSettings.SupportedSampleRates}"
+                    SelectedItem="{Binding AudioSettings.SelectedSampleRate}" />
+                  <TextBlock
+                    Classes="Value"
+                    IsVisible="{Binding AudioSettings.UsesMixRate}"
+                    Text="{Binding AudioSettings.MixRateDisplay}" />
+                </Grid>
               </controls:SettingItem>
             </StackPanel>
           </suki:GroupBox>
@@ -66,72 +79,89 @@
         <suki:GlassCard>
           <suki:GroupBox Header="{I18N {x:Static lang:SRKeys.Audio_LatencyAndBuffer}}">
             <StackPanel Spacing="{StaticResource SpacingLarge}">
-              <StackPanel IsVisible="{Binding !AudioSettings.IsAsio}" Spacing="{StaticResource SpacingLarge}">
-                <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_TargetLatency}}" Icon="TimerSand">
-                  <TextBlock Classes="Value" Text="{Binding AudioSettings.TargetBufferSize, StringFormat='{}{0} ms'}" />
-                </controls:SettingItem>
-                <Slider
-                  Classes="SettingItem"
-                  Maximum="200"
-                  Minimum="0"
-                  Value="{Binding AudioSettings.TargetBufferSize}" />
-              </StackPanel>
-
-              <StackPanel IsVisible="{Binding AudioSettings.IsAsio}" Spacing="{StaticResource SpacingLarge}">
-                <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSize}}" Description="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSizeDescription}}" Icon="TimerSand">
-                  <TextBlock Classes="Value" Text="{Binding AudioSettings.ForceAsioBufferSize, StringFormat='{}{0} samples'}" />
-                </controls:SettingItem>
-                <Slider
-                  Classes="SettingItem"
-                  Maximum="2048"
-                  Minimum="0"
-                  Value="{Binding AudioSettings.ForceAsioBufferSize}" />
-              </StackPanel>
-
-              <Separator Classes="Section" IsVisible="{Binding AudioSettings.IsWasapi}" />
-
               <controls:SettingItem
                 Header="{I18N {x:Static lang:SRKeys.Audio_ExclusiveMode}}"
                 Icon="Lock"
                 IsVisible="{Binding AudioSettings.IsWasapi}">
                 <CheckBox IsChecked="{Binding AudioSettings.IsExclusiveMode}" />
               </controls:SettingItem>
+
+              <controls:SettingItem
+                Header="{I18N {x:Static lang:SRKeys.Audio_WasapiRaw}}"
+                Description="{I18N {x:Static lang:SRKeys.Audio_WasapiRawDescription}}"
+                Icon="Waveform"
+                IsVisible="{Binding AudioSettings.IsWasapi}">
+                <CheckBox IsChecked="{Binding AudioSettings.WasapiRawMode}" />
+              </controls:SettingItem>
+
+              <controls:SettingItem
+                Header="{I18N {x:Static lang:SRKeys.Audio_MinimumLatency}}"
+                Description="{I18N {x:Static lang:SRKeys.Audio_MinimumLatencyDescription}}"
+                Icon="ArrowCollapseVertical"
+                IsVisible="{Binding AudioSettings.SupportsMinimumLatency}">
+                <CheckBox IsChecked="{Binding AudioSettings.UseMinimumLatency}" />
+              </controls:SettingItem>
+
+              <StackPanel IsEnabled="{Binding !AudioSettings.UseMinimumLatency}"
+                          IsVisible="{Binding !AudioSettings.IsAsio}" Spacing="{StaticResource SpacingLarge}">
+                <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_TargetLatency}}" Icon="TimerSand">
+                  <TextBlock Classes="Value" Text="{Binding AudioSettings.TargetBufferSize, StringFormat='{}{0} ms'}" />
+                </controls:SettingItem>
+                <Slider
+                  AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Audio_TargetLatency}}"
+                  Classes="SettingItem"
+                  Maximum="200"
+                  Minimum="0"
+                  Value="{Binding AudioSettings.TargetBufferSize}" />
+              </StackPanel>
+
+              <StackPanel IsEnabled="{Binding !AudioSettings.UseMinimumLatency}"
+                          IsVisible="{Binding AudioSettings.IsAsio}" Spacing="{StaticResource SpacingLarge}">
+                <controls:SettingItem Header="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSize}}"
+                                      Description="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSizeDescription}}"
+                                      Icon="TimerSand">
+                  <TextBlock Classes="Value"
+                             Text="{Binding AudioSettings.ForceAsioBufferSize, StringFormat='{}{0} samples'}" />
+                </controls:SettingItem>
+                <Slider
+                  AutomationProperties.HelpText="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSizeDescription}}"
+                  AutomationProperties.Name="{I18N {x:Static lang:SRKeys.Audio_ForceBufferSize}}"
+                  Classes="SettingItem"
+                  Maximum="2048"
+                  Minimum="0"
+                  Value="{Binding AudioSettings.ForceAsioBufferSize}" />
+              </StackPanel>
             </StackPanel>
           </suki:GroupBox>
         </suki:GlassCard>
-
-        <!--  Spacer for Floating Bar  -->
-        <Border Height="80" />
       </StackPanel>
     </ScrollViewer>
 
-    <!--  Floating Action Bar  -->
     <suki:GlassCard
-      Margin="{StaticResource FloatingBarMargin}"
+      Grid.Row="1"
+      Margin="{StaticResource ActionBarMargin}"
       Padding="{StaticResource CardPadding}"
-      VerticalAlignment="Bottom"
       IsOpaque="True"
       IsVisible="{Binding AudioSettings.HasUnsavedAudioChanges}">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="{StaticResource SpacingSmall}">
+        <materialIcons:MaterialIcon
+          Width="{StaticResource IconSizeSmall}"
+          Height="{StaticResource IconSizeSmall}"
+          Kind="InformationOutline"
+          Opacity="{StaticResource OpacityDisabled}" />
+        <TextBlock
+          Grid.Column="1"
+          VerticalAlignment="Center"
+          Opacity="{StaticResource OpacityTertiary}"
+          Text="{I18N {x:Static lang:SRKeys.Message_RestartRequired}}"
+          TextWrapping="Wrap" />
         <StackPanel
+          Grid.Column="2"
           VerticalAlignment="Center"
           Orientation="Horizontal"
           Spacing="{StaticResource SpacingSmall}">
-          <materialIcons:MaterialIcon
-            Width="{StaticResource IconSizeSmall}"
-            Height="{StaticResource IconSizeSmall}"
-            Kind="InformationOutline"
-            Opacity="{StaticResource OpacityDisabled}" />
-          <TextBlock
-            VerticalAlignment="Center"
-            Opacity="{StaticResource OpacityTertiary}"
-            Text="{I18N {x:Static lang:SRKeys.Message_RestartRequired}}" />
-        </StackPanel>
-        <StackPanel
-          Grid.Column="1"
-          Orientation="Horizontal"
-          Spacing="10">
-          <Button Command="{Binding AudioSettings.DiscardAudioSettingsCommand}" Content="{I18N {x:Static lang:SRKeys.Common_Discard}}" />
+          <Button Command="{Binding AudioSettings.DiscardAudioSettingsCommand}"
+                  Content="{I18N {x:Static lang:SRKeys.Common_Discard}}" />
           <Button
             Classes="Flat"
             Command="{Binding AudioSettings.ApplyAudioSettingsCommand}"

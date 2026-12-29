@@ -16,6 +16,8 @@ public class EmbeddedSentryConfiguration : IDisposable
     public static void Configure(SentryOptions options)
     {
         options.Dsn = IsValidDsn(Secrets.Dsn) ? Secrets.Dsn : string.Empty;
+        options.HttpProxy = HttpClient.DefaultProxy;
+        options.ShutdownTimeout = TimeSpan.FromSeconds(5);
 #if !RELEASE
         options.Debug = true;
         options.Environment = "debug";

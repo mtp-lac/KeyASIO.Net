@@ -1,6 +1,6 @@
 using Avalonia;
-using KeyAsio.Application.Services;
 using KeyAsio.Application;
+using KeyAsio.Application.Services;
 using KeyAsio.Common;
 using KeyAsio.Configuration;
 using KeyAsio.Configuration.Serialization;
@@ -33,6 +33,8 @@ internal sealed class Program
     [STAThread]
     public static async Task Main(string[] args)
     {
+        if (PortableUpdate.HandleCommand(args)) return;
+
         AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
 
         var configFolder = ".";
@@ -107,39 +109,21 @@ internal sealed class Program
             ConsoleManager.Show();
         }
 
-        Host = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
-            .ConfigureLogging(logging =>
-            {
-                logging.ClearProviders();
-                logging.AddNLog("nlog.config");
-                logging.AddSentry(options =>
-                {
-                    EmbeddedSentryConfiguration.Configure(options);
-                    options.MinimumEventLevel = LogLevel.Error;
-                    options.HttpProxy = HttpClient.DefaultProxy;
-                    options.ShutdownTimeout = TimeSpan.FromSeconds(5);
 #if !RELEASE
-                    var diagnosticLoggerFactory = LoggerFactory.Create(builder =>
-                    {
-                        builder.AddNLog("nlog.config");
-                        builder.SetMinimumLevel(LogLevel.Debug);
-                    });
-                    options.DiagnosticLogger =
-                        new MicrosoftDiagnosticLogger(diagnosticLoggerFactory.CreateLogger("SentryDiagnostic"));
+        using var diagnosticLoggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.AddNLog();
+            builder.SetMinimumLevel(LogLevel.Debug);
+        });
 #endif
-                });
-            })
-            .ConfigureServices(services => services
-                .AddSingleton<App>()
-                .AddSingleton<UpdateService>()
-                .AddSingleton<RtssMonitorService>()
-                .AddSingleton<ISentryEventProcessor, KeyAsioSentryEventProcessor>()
-                .AddAudioModule()
-                .AddSyncModule()
-                .AddApplicationModule()
-                .AddGuiModule()
-                .AddSingleton(appSettings))
-            .Build();
+        using var sentry = new EmbeddedSentryConfiguration(options =>
+        {
+            KeyAsioSentryEventProcessor.ConfigureReporting(options, appSettings.Logging);
+#if !RELEASE
+            options.DiagnosticLogger = new MicrosoftDiagnosticLogger(diagnosticLoggerFactory.CreateLogger("SentryDiagnostic"));
+#endif
+        });
+        Host = CreateHostBuilder(appSettings).ConfigureLogging(AddSentryLogging).Build();
 
         var processors = Host.Services.GetServices<ISentryEventProcessor>();
         SentrySdk.ConfigureScope(scope =>
@@ -166,13 +150,48 @@ internal sealed class Program
         }
     }
 
+    private static void ConfigureNLog()
+    {
+        const string name = "nlog.config";
+        var path = Path.Combine(AppContext.BaseDirectory, name);
+        if (File.Exists(path))
+        {
+            NLog.LogManager.Configuration = new NLog.Config.XmlLoggingConfiguration(path);
+            return;
+        }
+
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream(name)
+            ?? throw new FileNotFoundException("Missing embedded logging configuration.", name);
+        using var reader = new StreamReader(stream);
+        NLog.LogManager.Configuration = NLog.Config.XmlLoggingConfiguration.CreateFromXmlString(reader.ReadToEnd());
+    }
+
+    internal static IHostBuilder CreateHostBuilder(AppSettings appSettings) =>
+        Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder()
+            .ConfigureLogging(logging =>
+            {
+                logging.ClearProviders();
+                ConfigureNLog();
+                logging.AddNLog();
+            })
+            .ConfigureServices(services => services
+                .AddSingleton<App>()
+                .AddSingleton<UpdateService>()
+                .AddSingleton<RtssMonitorService>()
+                .AddSingleton<ISentryEventProcessor, KeyAsioSentryEventProcessor>()
+                .AddAudioModule()
+                .AddSyncModule()
+                .AddApplicationModule()
+                .AddGuiModule()
+                .AddSingleton(appSettings));
+
+    internal static void AddSentryLogging(ILoggingBuilder logging) =>
+        logging.AddSentry(options => options.MinimumEventLevel = LogLevel.Error);
+
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
         => AppBuilder.Configure<App>()
             .UsePlatformDetect()
-#if DEBUG
-            .WithDeveloperTools()
-#endif
             .LogToTrace();
 
     private static void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)

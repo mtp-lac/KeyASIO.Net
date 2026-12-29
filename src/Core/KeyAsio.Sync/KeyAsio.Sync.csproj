@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x64</Platforms>
@@ -9,20 +9,19 @@
 
   <ItemGroup>
     <PackageReference Include="Coosu.Beatmap" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\dependencies\osu.Game.Rulesets.OverlayAPI\OverlayAPI.LazerProtocol\OverlayAPI.LazerProtocol.csproj" />
     <ProjectReference Include="..\..\Common\KeyAsio.Common\KeyAsio.Common.csproj" />
     <ProjectReference Include="..\..\Common\KeyAsio.Configuration\KeyAsio.Configuration.csproj" />
-    <ProjectReference Include="..\..\Common\KeyAsio.Plugins.Contracts\KeyAsio.Plugins.Contracts.csproj" />
     <ProjectReference Include="..\KeyAsio.Core.Audio\KeyAsio.Core.Audio.csproj" />
     <ProjectReference Include="..\KeyAsio.Core.Memory\KeyAsio.Core.Memory.csproj" />
     <ProjectReference Include="..\KeyAsio.Core.OsuAudio\KeyAsio.Core.OsuAudio.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\..\osu_memory_rules.json" LogicalName="osu_memory_rules.json" />
     <None Include="..\..\..\osu_memory_rules.json">
       <Link>osu_memory_rules.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
