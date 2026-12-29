@@ -20,6 +20,8 @@ public sealed class BeatmapSetContext
     private readonly string _directory;
     private readonly IBeatmapResourceCatalog _resources;
     private bool _isInitialized;
+    private bool _ignoreWaveFiles;
+    private string? _skinSampleSet;
 
     public BeatmapSetContext(string directory)
         : this(BeatmapResourceCatalog.FromDirectory(directory))
@@ -72,6 +74,7 @@ public sealed class BeatmapSetContext
 
             WaveFiles = waveFiles;
             OsuFiles = osuFiles;
+            _ignoreWaveFiles = ignoreWaveFiles;
             _isInitialized = true;
         }
         finally
@@ -110,6 +113,14 @@ public sealed class BeatmapSetContext
         await s_workerGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            _skinSampleSet = _ignoreWaveFiles
+                ? osuFile.General.SampleSet.ToString().ToLowerInvariant() switch
+                {
+                    "soft" => "soft",
+                    "drum" => "drum",
+                    _ => "normal"
+                }
+                : null;
             osuFile.HitObjects.ComputeSlidersByCurrentSettings();
 
             var hitsoundBuffer = new List<HitsoundInfo>();
@@ -438,7 +449,7 @@ public sealed class BeatmapSetContext
         bool ignoreBase)
     {
         hitsoundBuffer.Clear();
-        if (!string.IsNullOrEmpty(hitObject.FileName))
+        if (!_ignoreWaveFiles && !string.IsNullOrEmpty(hitObject.FileName))
         {
             var filename = ResolveBeatmapAudioFilename(hitObject.FileName, out var resourceOwner);
             hitsoundBuffer.Add(new HitsoundInfo(filename, resourceOwner, itemHitsound));
@@ -446,15 +457,19 @@ public sealed class BeatmapSetContext
         }
 
         // hitnormal, sliderslide
-        string sampleStr = Enum.IsDefined(s_objectSamplesetType, itemSample) &&
-                           itemSample != Coosu.Beatmap.Sections.HitObject.ObjectSamplesetType.Auto
-            ? itemSample.ToHitsoundString(null)!
-            : timingPoint.TimingSampleset.ToHitsoundString();
+        string sampleStr = _ignoreWaveFiles
+            ? _skinSampleSet!
+            : Enum.IsDefined(s_objectSamplesetType, itemSample) &&
+              itemSample != Coosu.Beatmap.Sections.HitObject.ObjectSamplesetType.Auto
+                ? itemSample.ToHitsoundString(null)!
+                : timingPoint.TimingSampleset.ToHitsoundString();
 
         // hitclap, hitfinish, hitwhistle, slidertick, sliderwhistle
-        string additionStr = Enum.IsDefined(s_objectSamplesetType, itemAddition)
-            ? itemAddition.ToHitsoundString(sampleStr)!
-            : timingPoint.TimingSampleset.ToHitsoundString();
+        string additionStr = _ignoreWaveFiles
+            ? sampleStr
+            : Enum.IsDefined(s_objectSamplesetType, itemAddition)
+                ? itemAddition.ToHitsoundString(sampleStr)!
+                : timingPoint.TimingSampleset.ToHitsoundString();
 
         Debug.Assert(sampleStr != null);
         Debug.Assert(additionStr != null);
@@ -481,7 +496,12 @@ public sealed class BeatmapSetContext
 
             ResourceOwner resourceOwner;
             using var filenameVsb = new ValueStringBuilder(chars);
-            if (timingPoint.Track == 0)
+            if (_ignoreWaveFiles)
+            {
+                filenameVsb.Append(fileNameWithoutIndex);
+                resourceOwner = ResourceOwner.UserSkin;
+            }
+            else if (timingPoint.Track == 0)
             {
                 filenameVsb.Append(fileNameWithoutExt);
                 resourceOwner = ResourceOwner.UserSkin;

@@ -20,6 +20,112 @@ public sealed class GameplayAudioServiceTests : IDisposable
 {
     private readonly string _temporaryFolder = Directory.CreateTempSubdirectory().FullName;
 
+    [Theory]
+    [InlineData("drum-hitnormal", "normal-hitnormal")]
+    [InlineData("drum-hitnormal2", "normal-hitnormal")]
+    [InlineData("drum-hitnormal2.ogg", "normal-hitnormal")]
+    [InlineData("Gameplay/drum-hitnormal", "normal-hitnormal")]
+    [InlineData("Gameplay/Argon/drum-hitnormal2", "normal-hitnormal")]
+    [InlineData("Gameplay\\DRUM-HITWHISTLE3.wav", "normal-hitwhistle")]
+    [InlineData("drum-hitclap4", "normal-hitclap")]
+    [InlineData("drum-hitfinish5", "normal-hitfinish")]
+    [InlineData("drum-slidertick2", "normal-slidertick")]
+    [InlineData("drum-sliderslide2", "normal-sliderslide")]
+    [InlineData("drum-sliderwhistle2", "normal-sliderwhistle")]
+    [InlineData("taiko-drum-hitnormal2", "taiko-normal-hitnormal")]
+    public async Task DisabledBeatmapHitsoundsUseTheDefaultSkinBank(string lookupName, string expectedName)
+    {
+        var skinFolder = Directory.CreateDirectory(Path.Combine(_temporaryFolder, "skin")).FullName;
+        var skinPath = Path.Combine(skinFolder, expectedName + ".wav");
+        await File.WriteAllBytesAsync(skinPath, CreatePcmWave(), TestContext.Current.CancellationToken);
+        var skinCatalog = (IBeatmapResourceCatalog)BeatmapResourceCatalog.FromDirectory(skinFolder);
+        var resources = new Mock<ISkinResourceProvider>();
+        resources.Setup(p => p.TryGetSkinCatalog(It.IsAny<string>(), out skinCatalog)).Returns(true);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, "{lazer-user:test}", resources.Object, cache);
+        service.SetContext(_temporaryFolder, null, BeatmapResourceCatalog.FromMappings([]));
+
+        var audio = await service.ResolveNativeSampleAsync(new LazerSampleDescriptor
+        {
+            LookupNames = [lookupName], Volume = 100, IsHitsound = true, UseBeatmapSamples = true
+        });
+
+        Assert.NotNull(audio);
+        Assert.True(cache.TryGet(skinPath, out var expectedAudio, "internal"));
+        Assert.Same(expectedAudio, audio);
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false, true, true, "drum-hitnormal2")]
+    [InlineData(true, false, true, "drum-hitnormal2")]
+    [InlineData(true, true, false, "drum-hitnormal2")]
+    [InlineData(true, true, true, "custom-drum")]
+    public async Task BeatmapHitsoundFilterPreservesUnrelatedNativeRequests(
+        bool disabled, bool useBeatmapSamples, bool isHitsound, string lookupName)
+    {
+        var skinPath = Path.Combine(_temporaryFolder, lookupName + ".wav");
+        await File.WriteAllBytesAsync(skinPath, CreatePcmWave(), TestContext.Current.CancellationToken);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = disabled;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, _temporaryFolder, new TestSkinResourceProvider(), cache);
+        service.SetContext(null, null);
+
+        var audio = await service.ResolveNativeSampleAsync(new LazerSampleDescriptor
+        {
+            LookupNames = [lookupName], Volume = 100,
+            IsHitsound = isHitsound, UseBeatmapSamples = useBeatmapSamples
+        });
+
+        Assert.NotNull(audio);
+        Assert.True(cache.TryGet(skinPath, out var expectedAudio, "internal"));
+        Assert.Same(expectedAudio, audio);
+        cache.ClearAll();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisablingBeatmapHitsoundsReplacesCachedMapAudio(bool initiallyDisabled)
+    {
+        const string name = "normal-hitwhistle";
+        var beatmapFolder = Directory.CreateDirectory(Path.Combine(_temporaryFolder, "beatmap")).FullName;
+        var skinFolder = Directory.CreateDirectory(Path.Combine(_temporaryFolder, "skin")).FullName;
+        var beatmapPath = Path.Combine(beatmapFolder, name + ".wav");
+        var skinPath = Path.Combine(skinFolder, name + ".wav");
+        await File.WriteAllBytesAsync(beatmapPath, CreatePcmWave(), TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(skinPath, CreatePcmWave(), TestContext.Current.CancellationToken);
+        var settings = new AppSettings();
+        settings.Sync.Filters.DisableBeatmapHitsounds = initiallyDisabled;
+        var cache = new AudioCacheManager(NullLogger<AudioCacheManager>.Instance);
+        using var service = CreateNativeService(settings, skinFolder, new TestSkinResourceProvider(), cache);
+        service.SetContext(beatmapFolder, null, BeatmapResourceCatalog.FromDirectory(beatmapFolder));
+        var format = WaveFormat.CreateIeeeFloatWaveFormat(44100, 2);
+        await service.AddSkinCacheAsync(name, beatmapFolder, skinFolder, format);
+
+        settings.Sync.Filters.DisableBeatmapHitsounds = true;
+        var audio = await service.AddSkinCacheAsync(name, beatmapFolder, skinFolder, format);
+
+        Assert.NotNull(audio);
+        Assert.True(cache.TryGet(skinPath, out var expectedAudio, "internal"));
+        Assert.Same(expectedAudio, audio);
+        cache.ClearAll();
+    }
+
+    private static GameplayAudioService CreateNativeService(AppSettings settings, string skinFolder,
+        ISkinResourceProvider resources, AudioCacheManager cache)
+    {
+        var engine = new Mock<IPlaybackEngine>();
+        engine.SetupGet(e => e.CurrentDevice).Returns(Mock.Of<IWavePlayer>());
+        engine.SetupGet(e => e.EngineWaveFormat).Returns(WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
+        return new GameplayAudioService(NullLogger<GameplayAudioService>.Instance,
+            new SyncSessionContext(settings) { IsStarted = true }, settings, engine.Object, cache,
+            new TestPlaybackRuntimeState(skinFolder), resources);
+    }
+
     [Fact]
     public async Task NativeHitsoundsPlayAtTheEngineMixRate()
     {

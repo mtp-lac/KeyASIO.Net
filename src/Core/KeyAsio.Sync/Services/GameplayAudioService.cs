@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using KeyAsio.Common;
@@ -39,6 +40,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
     private readonly IPlaybackRuntimeState _runtimeState;
     private readonly ISkinResourceProvider _skinResources;
     private string? _beatmapFolder;
+    private string _beatmapSampleSet = "normal";
     private string? _musicPath;
     private int _musicCacheRequested;
     private IBeatmapResourceCatalog? _beatmapResourceCatalog;
@@ -69,6 +71,16 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         _skinCachingWorker = new AsyncSequentialWorker(_logger, "GameplaySkinAudioServiceWorker");
         _runtimeState.SelectedSkinChanged += OnSelectedSkinChanged;
         _skinResources.ResourcesChanged += OnSkinResourcesChanged;
+        _appSettings.Sync.Filters.PropertyChanged += OnFiltersChanged;
+    }
+
+    private void OnFiltersChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(AppSettingsSyncFilters.DisableBeatmapHitsounds)) return;
+
+        _logger.LogInformation("Beatmap hitsound setting changed, clearing gameplay audio caches.");
+        ClearCaches();
+        PrecacheSkinInBackground(invalidateExisting: true);
     }
 
     private void OnSelectedSkinChanged()
@@ -86,11 +98,17 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
     }
 
     public void SetContext(string? beatmapFolder, string? audioFilename,
-        IBeatmapResourceCatalog? beatmapResourceCatalog = null)
+        IBeatmapResourceCatalog? beatmapResourceCatalog = null, string? beatmapSampleSet = null)
     {
         lock (_nativeSampleCache)
         {
             _beatmapFolder = beatmapFolder;
+            _beatmapSampleSet = beatmapSampleSet?.ToLowerInvariant() switch
+            {
+                "soft" => "soft",
+                "drum" => "drum",
+                _ => "normal"
+            };
             _musicPath = ResolveMusicPath(beatmapFolder, audioFilename, beatmapResourceCatalog);
             Volatile.Write(ref _musicCacheRequested, 0);
             _beatmapResourceCatalog = beatmapResourceCatalog;
@@ -135,8 +153,6 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         if (_playbackEngine.CurrentDevice == null) return Task.FromResult<CachedAudio?>(null);
 
         // Snapshot logical names, never retain the per-event descriptor or playback nodes.
-        var names = GetNativeLookupNames(sample.LookupNames).ToArray();
-        if (names.Length == 0) return Task.FromResult<CachedAudio?>(null);
         Lazy<Task<CachedAudio?>> pending;
         lock (_nativeSampleCache)
         {
@@ -144,6 +160,9 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
             var skinFolder = _runtimeState.SelectedSkinFolder;
             _skinResources.TryGetSkinCatalog(skinFolder, out var skin);
             var useBeatmap = sample.UseBeatmapSamples && !_appSettings.Sync.Filters.DisableBeatmapHitsounds;
+            var sampleSet = sample.IsHitsound && sample.UseBeatmapSamples && !useBeatmap ? _beatmapSampleSet : null;
+            var names = GetNativeLookupNames(sample.LookupNames, sampleSet).ToArray();
+            if (names.Length == 0) return Task.FromResult<CachedAudio?>(null);
             var format = _playbackEngine.EngineWaveFormat;
             var descriptor = $"{sample.Volume}:{sample.IsHitsound}:{useBeatmap}:{format}:" + string.Join('\0', names);
             var key = (_nativeSampleRevision, beatmap, skin, skinFolder, descriptor);
@@ -161,7 +180,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         return pending.Value;
     }
 
-    private static IEnumerable<string> GetNativeLookupNames(IEnumerable<string>? lookupNames)
+    private static IEnumerable<string> GetNativeLookupNames(IEnumerable<string>? lookupNames, string? sampleSet = null)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var supplied in lookupNames ?? [])
@@ -172,6 +191,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
                 name.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0 ||
                 name.Split('/').Any(segment => segment is ".." or "." or "" ||
                     segment.EndsWith('.') || segment.EndsWith(' '))) continue;
+            if (sampleSet != null) name = ReplaceNativeSampleSet(name, sampleSet);
             if (seen.Add(name)) yield return name;
             if (name.StartsWith("Gameplay/", StringComparison.OrdinalIgnoreCase))
             {
@@ -179,6 +199,28 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
                 if (seen.Add(legacyName)) yield return legacyName;
             }
         }
+    }
+
+    private static string ReplaceNativeSampleSet(string name, string sampleSet)
+    {
+        var leafStart = name.LastIndexOf('/') + 1;
+        var filename = Path.GetFileNameWithoutExtension(name[leafStart..]);
+        var taikoPrefix = filename.StartsWith("taiko-", StringComparison.OrdinalIgnoreCase) ? "taiko-" : "";
+        var bankStart = taikoPrefix.Length;
+        var separator = filename.IndexOf('-', bankStart);
+        if (separator < 0) return name;
+        var bank = filename[bankStart..separator];
+        if (!bank.Equals("normal", StringComparison.OrdinalIgnoreCase) &&
+            !bank.Equals("soft", StringComparison.OrdinalIgnoreCase) &&
+            !bank.Equals("drum", StringComparison.OrdinalIgnoreCase)) return name;
+
+        var sound = filename[(separator + 1)..].TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9')
+            .ToLowerInvariant();
+        if (sound is not ("hitnormal" or "hitwhistle" or "hitfinish" or "hitclap" or
+            "slidertick" or "sliderslide" or "sliderwhistle")) return name;
+
+        // Match filtered timeline events: map bank overrides and indices must not select skin sounds.
+        return name[..leafStart] + taikoPrefix + sampleSet + "-" + sound;
     }
 
     private async Task<CachedAudio?> ResolveNativeSampleCoreAsync(string[] names,
@@ -392,12 +434,13 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         var filename = _osuAudioFileCache.GetFileUntilFind(beatmapFolder, filenameWithoutExt, out var resourceOwner);
 
         CachedAudio? result;
-        if (TryResolveBeatmapAudioPath(beatmapFolder, filenameWithoutExt, out var beatmapPath))
+        var useBeatmap = !_appSettings.Sync.Filters.DisableBeatmapHitsounds;
+        if (useBeatmap && TryResolveBeatmapAudioPath(beatmapFolder, filenameWithoutExt, out var beatmapPath))
         {
             category = BeatmapCacheIdentifier;
             result = await LoadAndCacheAudioAsync(beatmapPath, category, waveFormat);
         }
-        else if (resourceOwner == ResourceOwner.UserSkin)
+        else if (!useBeatmap || resourceOwner == ResourceOwner.UserSkin)
         {
             category = UserCacheIdentifier;
             result = await ResolveAndLoadSkinAudioAsync(
@@ -611,6 +654,7 @@ public class GameplayAudioService : IGameplayAudioCache, IDisposable
         ClearNativeSampleCache();
         _runtimeState.SelectedSkinChanged -= OnSelectedSkinChanged;
         _skinResources.ResourcesChanged -= OnSkinResourcesChanged;
+        _appSettings.Sync.Filters.PropertyChanged -= OnFiltersChanged;
         _cachingWorker.Dispose();
         _skinCachingWorker.Dispose();
     }

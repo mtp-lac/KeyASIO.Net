@@ -1,16 +1,19 @@
+using System.ComponentModel;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using Coosu.Beatmap;
 using Coosu.Beatmap.Sections.GamePlay;
 using KeyAsio.Common;
+using KeyAsio.Configuration;
 using KeyAsio.Core.Audio;
 using KeyAsio.Core.OsuAudio.Hitsounds;
 using KeyAsio.Core.OsuAudio.Hitsounds.Playback;
+using KeyAsio.Sync.Models;
 using Microsoft.Extensions.Logging;
 
 namespace KeyAsio.Sync.Services;
 
-public class GameplaySessionManager
+public class GameplaySessionManager : IDisposable
 {
     private readonly ILogger<GameplaySessionManager> _logger;
     private readonly GameplayAudioService _gameplayAudioService;
@@ -18,6 +21,7 @@ public class GameplaySessionManager
     private readonly SyncSessionContext _syncSessionContext;
     private readonly BeatmapHitsoundLoader _beatmapHitsoundLoader;
     private readonly SfxPlaybackService _sfxPlaybackService;
+    private readonly AppSettingsSyncFilters _filters;
 
     private readonly Dictionary<GameMode, IHitsoundSequencer> _audioProviderDictionary = new();
     private OsuFile? _osuFile;
@@ -28,6 +32,7 @@ public class GameplaySessionManager
     private int _sessionId;
 
     public GameplaySessionManager(ILogger<GameplaySessionManager> logger,
+        AppSettings appSettings,
         GameplayAudioService gameplayAudioService,
         IPlaybackEngine audioEngine,
         SyncSessionContext syncSessionContext,
@@ -40,6 +45,21 @@ public class GameplaySessionManager
         _syncSessionContext = syncSessionContext;
         _beatmapHitsoundLoader = beatmapHitsoundLoader;
         _sfxPlaybackService = sfxPlaybackService;
+        _filters = appSettings.Sync.Filters;
+        _filters.PropertyChanged += OnFiltersChanged;
+    }
+
+    private void OnFiltersChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(AppSettingsSyncFilters.DisableBeatmapHitsounds) ||
+            _syncSessionContext.OsuStatus != OsuMemoryStatus.Playing) return;
+
+        var filename = _syncSessionContext.Beatmap.Filename?.Trim();
+        if (string.IsNullOrWhiteSpace(filename)) return;
+
+        _logger.LogInformation("Beatmap hitsound setting changed; reloading the active beatmap.");
+        _sfxPlaybackService.ClearAllLoops(_audioEngine.EffectMixer);
+        _ = StartAsync(_syncSessionContext.Beatmap.FilenameFull?.Trim(), filename);
     }
 
     public OsuFile? OsuFile
@@ -120,9 +140,11 @@ public class GameplaySessionManager
                 ? $"{resourceCatalog.CacheKey}|{beatmapFilename}"
                 : folder;
 
-            PerformCache(folder, osuFile.General?.AudioFilename, resourceCatalog, cacheContextKey);
+            PerformCache(folder, osuFile.General?.AudioFilename, resourceCatalog, cacheContextKey,
+                osuFile.General?.SampleSet.ToString());
 
             _syncSessionContext.IsStarted = true;
+            _beatmapHitsoundLoader.ResetNodes(CurrentHitsoundSequencer, _syncSessionContext.PlayTime);
 
             if (_isLowLatencyModeActive) return;
             _oldLatencyMode = GCSettings.LatencyMode;
@@ -162,7 +184,7 @@ public class GameplaySessionManager
     }
 
     private void PerformCache(string newFolder, string? audioFilename, IBeatmapResourceCatalog? resourceCatalog,
-        string cacheContextKey)
+        string cacheContextKey, string? beatmapSampleSet)
     {
         if (_lastCachedFolder != null && _lastCachedFolder != cacheContextKey)
         {
@@ -172,9 +194,11 @@ public class GameplaySessionManager
 
         _lastCachedFolder = cacheContextKey;
 
-        _gameplayAudioService.SetContext(newFolder, audioFilename, resourceCatalog);
+        _gameplayAudioService.SetContext(newFolder, audioFilename, resourceCatalog, beatmapSampleSet);
         _gameplayAudioService.PrecacheMusicAndSkinInBackground();
     }
+
+    public void Dispose() => _filters.PropertyChanged -= OnFiltersChanged;
 
     public void Stop()
     {
